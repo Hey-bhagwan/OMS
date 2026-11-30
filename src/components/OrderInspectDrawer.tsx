@@ -648,6 +648,25 @@ export const OrderInspectDrawer: React.FC<OrderInspectDrawerProps> = ({
                 </div>
               </div>
 
+              {/* Order Value Summary */}
+              {Number(order.totalAmount) > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-stone-50 rounded-lg border border-stone-200 text-xs">
+                  <span className="text-[10px] text-stone-400 uppercase font-semibold">Order Value</span>
+                  <div className="flex items-center gap-1.5 text-stone-700">
+                    <span className="font-bold text-stone-900">
+                      {new Intl.NumberFormat("en-IN", {
+                        style: "currency",
+                        currency: order.currency || "INR",
+                        maximumFractionDigits: 0,
+                      }).format(Number(order.totalAmount))}
+                    </span>
+                    {order.isCod && (
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">COD</span>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Courier & AWB Tracking Card */}
               <div className="p-3 bg-stone-50 border border-stone-200 rounded-lg text-xs space-y-2">
                 <div className="flex items-center justify-between">
@@ -840,6 +859,73 @@ export const OrderInspectDrawer: React.FC<OrderInspectDrawerProps> = ({
                   ))}
                 </div>
               </div>
+
+              {/* Cost Breakdown */}
+              {(order.lines?.length > 0 || order.items?.length > 0) && (() => {
+                const costLines = order.lines || order.items || [];
+                const fmt = (val: number) =>
+                  new Intl.NumberFormat("en-IN", {
+                    style: "currency",
+                    currency: order.currency || "INR",
+                    maximumFractionDigits: 0,
+                  }).format(val);
+                const computedTotal = Number(order.totalAmount) > 0
+                  ? Number(order.totalAmount)
+                  : costLines.reduce((sum: number, l: any) => sum + Number(l.unitPrice || 0) * (l.quantity || 1), 0);
+                return (
+                <div className="border border-stone-200 rounded-lg overflow-hidden text-xs">
+                  <div className="px-3 py-2 bg-stone-50 border-b border-stone-200 flex items-center justify-between">
+                    <h4 className="font-semibold text-stone-700 uppercase tracking-wider text-[10px]">Cost Breakdown</h4>
+                    {order.isCod && (
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">COD</span>
+                    )}
+                  </div>
+                  <table className="w-full">
+                    <thead>
+                      <tr className="text-[10px] text-stone-500 uppercase font-semibold border-b border-stone-100 bg-white">
+                        <th className="text-left px-3 py-1.5">SKU</th>
+                        <th className="text-left px-3 py-1.5">Product</th>
+                        <th className="text-center px-3 py-1.5">Qty</th>
+                        <th className="text-right px-3 py-1.5">Unit Price</th>
+                        <th className="text-right px-3 py-1.5">Line Total</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100">
+                      {costLines.map((item: any) => {
+                        const unitPrice = Number(item.unitPrice || 0);
+                        const qty = item.quantity || 1;
+                        const skuCode = item.sku?.code || item.skuCode || "—";
+                        const skuName = item.sku?.name || item.skuName || "—";
+                        return (
+                        <tr key={item.id} className="bg-white hover:bg-stone-50/50">
+                          <td className="px-3 py-2 font-mono font-semibold text-stone-800">{skuCode}</td>
+                          <td className="px-3 py-2 text-stone-600 max-w-[160px] truncate" title={skuName}>{skuName}</td>
+                          <td className="px-3 py-2 text-center font-semibold text-stone-800">{qty}</td>
+                          <td className="px-3 py-2 text-right text-stone-600">
+                            {unitPrice > 0 ? fmt(unitPrice) : "—"}
+                          </td>
+                          <td className="px-3 py-2 text-right font-semibold text-stone-900">
+                            {unitPrice > 0 ? fmt(unitPrice * qty) : "—"}
+                          </td>
+                        </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="border-t-2 border-stone-300 bg-stone-50">
+                      <tr>
+                        <td colSpan={3} className="px-3 py-2 text-stone-500">
+                          {order.isCod ? "💵 Cash on Delivery" : "💳 Prepaid"}
+                        </td>
+                        <td className="px-3 py-2 text-right text-[10px] text-stone-500 uppercase font-semibold">Total</td>
+                        <td className="px-3 py-2 text-right font-bold text-stone-900">
+                          {computedTotal > 0 ? fmt(computedTotal) : "—"}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+                );
+              })()}
 
               {/* Explicit Manual Raw-Material Availability Decision */}
               {(order.internalStage === "RAW_MATERIAL" || order.internalStage === "PRODUCTION") && (

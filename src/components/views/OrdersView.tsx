@@ -90,6 +90,7 @@ export const OrdersView: React.FC<{
   const [loadingOrderId, setLoadingOrderId] = useState<string | null>(null);
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [transitionMsg, setTransitionMsg] = useState<string | null>(null);
+  const [openItemsOrderId, setOpenItemsOrderId] = useState<string | null>(null);
 
   // Remarks drawer state
   const [newRemarkText, setNewRemarkText] = useState("");
@@ -478,19 +479,6 @@ export const OrdersView: React.FC<{
                     />
                   </div>
                 </th>
-                <th className="py-2.5 px-4 text-center whitespace-nowrap">
-                  <div className="flex items-center justify-center space-x-1">
-                    <span>Total Qty</span>
-                    <ColumnFilter
-                      columnId="totalQty"
-                      columnTitle="Total Qty"
-                      options={getDistinctValues("totalQty", (o) => String(o.items?.reduce((sum: number, l: any) => sum + (l.quantity || 0), 0) || o.totalItems || 1))}
-                      selectedValues={columnFilters["totalQty"] || []}
-                      onApply={(vals) => setColumnFilter("totalQty", vals)}
-                      onClear={() => clearColumnFilter("totalQty")}
-                    />
-                  </div>
-                </th>
                 <th className="py-2.5 px-4 whitespace-nowrap">
                   <div className="flex items-center justify-between">
                     <span>Internal Stage</span>
@@ -554,11 +542,11 @@ export const OrdersView: React.FC<{
             <tbody className="divide-y divide-stone-100">
               {loading ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-stone-400">Loading orders...</td>
+                  <td colSpan={9} className="py-12 text-center text-stone-400">Loading orders...</td>
                 </tr>
               ) : paginatedOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-stone-400">No orders found matching filters.</td>
+                  <td colSpan={9} className="py-12 text-center text-stone-400">No orders found matching filters.</td>
                 </tr>
               ) : (
                 paginatedOrders.map((o) => (
@@ -600,12 +588,64 @@ export const OrdersView: React.FC<{
                         {o.channel}
                       </span>
                     </td>
-                    <td className="py-2.5 px-4">
-                      <span className="font-mono font-semibold text-stone-800 block">{o.primarySku}</span>
-                      <span className="text-stone-500 text-[10px] block truncate max-w-xs">{o.primarySkuName}</span>
-                    </td>
-                    <td className="py-2.5 px-4 text-center font-semibold text-stone-800">
-                      {o.lines?.reduce((sum: number, l: any) => sum + (l.quantity || 0), 0) || 1}
+                    <td className="py-2.5 px-4 relative">
+                      {(() => {
+                        const itemsList = o.items && o.items.length > 0
+                          ? o.items
+                          : [{ id: "primary", skuCode: o.primarySku, skuName: o.primarySkuName, quantity: o.totalItems || 1 }];
+                        const totalQty = itemsList.reduce((sum: number, it: any) => sum + (it.quantity || 0), 0) || 1;
+                        const isOpen = openItemsOrderId === o.id;
+                        return (
+                          <div className="relative inline-block">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenItemsOrderId(isOpen ? null : o.id);
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition ${
+                                isOpen
+                                  ? "bg-stone-200 border-stone-400 text-stone-900"
+                                  : "bg-stone-100 hover:bg-stone-200/80 border-stone-200 text-stone-700"
+                              }`}
+                            >
+                              <span>{totalQty} {totalQty === 1 ? "item" : "items"}</span>
+                              <span className="text-[9px] text-stone-500">{isOpen ? "▲" : "▼"}</span>
+                            </button>
+
+                            {isOpen && (
+                              <>
+                                <div
+                                  className="fixed inset-0 z-20"
+                                  onClick={() => setOpenItemsOrderId(null)}
+                                />
+                                <div className="absolute left-0 top-full mt-1.5 z-30 w-72 bg-white rounded-lg shadow-xl border border-stone-200 p-2.5 space-y-2">
+                                  <div className="text-[10px] font-semibold uppercase tracking-wider text-stone-400 px-1">
+                                    Order Items ({itemsList.length})
+                                  </div>
+                                  <div className="divide-y divide-stone-100 max-h-60 overflow-y-auto">
+                                    {itemsList.map((item: any, idx: number) => (
+                                      <div key={item.id || idx} className="py-1.5 px-1 flex items-start justify-between gap-2">
+                                        <div className="min-w-0">
+                                          <div className="text-[11px] font-semibold text-stone-800 truncate" title={item.skuName}>
+                                            {item.skuName || item.skuCode}
+                                          </div>
+                                          <div className="text-[10px] font-mono text-stone-500">
+                                            {item.skuCode}
+                                          </div>
+                                        </div>
+                                        <span className="text-[11px] font-semibold text-stone-700 shrink-0">
+                                          × {item.quantity || 1}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-2.5 px-4">
                       <span

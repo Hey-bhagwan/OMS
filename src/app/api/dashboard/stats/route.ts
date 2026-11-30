@@ -39,9 +39,33 @@ export async function GET() {
           SELECT coalesce(json_agg(json_build_object('status', status, 'count', c)), '[]'::json)
           FROM (SELECT status, count(*) as c FROM "PackingTask" GROUP BY status) pt
         ),
+        'inTransitOrders', (
+          SELECT count(DISTINCT s."orderId")
+          FROM "Shipment" s
+          JOIN "Order" o ON o.id = s."orderId"
+          WHERE o."internalStage" = 'DELIVERY'
+            AND s."normalizedStatus" IN ('PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY')
+            AND NOT EXISTS (
+              SELECT 1 FROM "OrderAwbSkip" sk
+              WHERE sk."orderId" = s."orderId" AND sk."awbWaybill" = s."awbWaybill"
+            )
+        ),
         'shipments', (
           SELECT coalesce(json_agg(json_build_object('status', "normalizedStatus", 'count', c)), '[]'::json)
-          FROM (SELECT "normalizedStatus", count(*) as c FROM "Shipment" GROUP BY "normalizedStatus") sh
+          FROM (
+            SELECT s."normalizedStatus", count(DISTINCT s."orderId") as c
+            FROM "Shipment" s
+            JOIN "Order" o ON o.id = s."orderId"
+            WHERE (
+              s."normalizedStatus" = 'DELIVERED'
+              OR o."internalStage" = 'DELIVERY'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM "OrderAwbSkip" sk
+              WHERE sk."orderId" = s."orderId" AND sk."awbWaybill" = s."awbWaybill"
+            )
+            GROUP BY s."normalizedStatus"
+          ) sh
         ),
         'stock', (
           SELECT coalesce(json_agg(json_build_object('bucket', bucket, 'onHand', oh, 'available', av)), '[]'::json)
@@ -171,13 +195,10 @@ export async function GET() {
       if (s.bucket === "UNPACKED") unpackedStockQty = Number(s.onHand || 0);
     }
 
-    let inTransit = 0;
+    let inTransit = Number(statsData.inTransitOrders || 0);
     let deliveredCount = 0;
 
     for (const shp of shipmentCounts) {
-      if (shp.status === "IN_TRANSIT" || shp.status === "OUT_FOR_DELIVERY" || shp.status === "PICKED_UP") {
-        inTransit += Number(shp.count || 0);
-      }
       if (shp.status === "DELIVERED") {
         deliveredCount += Number(shp.count || 0);
       }
