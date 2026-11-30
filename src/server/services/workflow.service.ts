@@ -476,8 +476,69 @@ export class WorkflowService {
         totalPackedCompleted += packedCompleted;
       }
 
-      // Determine overall stage and next recommended action
-      if (totalBlockedRaw > 0) {
+      // ── Shipment-state short-circuit ────────────────────────────────────────
+      // If a confirmed shipment is already DELIVERED (or in another terminal /
+      // in-transit state), the order stage must reflect that regardless of what
+      // the quantity tallies say.  Without this guard, any subsequent
+      // allocateOrder call (e.g. triggered by a raw-material decision) would
+      // read totalInProduction > 0 and override the stage back to PRODUCTION,
+      // even though the parcel has already been physically delivered.
+      const confirmedShipment = (order.shipments || []).find((s) =>
+        ["PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "DELIVERY_EXCEPTION", "RTO", "RETURNED"].includes(
+          s.normalizedStatus
+        )
+      );
+
+      if (confirmedShipment) {
+        if (confirmedShipment.normalizedStatus === "DELIVERED") {
+          detectedStage = "DELIVERED";
+          nextActionDesc = "Delivered to recipient. Order fulfilled.";
+        } else if (confirmedShipment.normalizedStatus === "DELIVERY_EXCEPTION") {
+          detectedStage = "DELIVERY_EXCEPTION";
+          activeBlocker = confirmedShipment.currentScanActivity || "Delivery exception flagged by courier";
+          nextActionDesc = "Coordinate re-attempt or contact customer";
+        } else if (
+          confirmedShipment.normalizedStatus === "RTO" ||
+          confirmedShipment.normalizedStatus === "RETURNED"
+        ) {
+          detectedStage = "RTO";
+          activeBlocker = "Shipment in Return to Origin";
+          nextActionDesc = "Inspect returned goods upon warehouse arrival";
+        } else {
+          // PICKED_UP / IN_TRANSIT / OUT_FOR_DELIVERY
+          detectedStage = "DELIVERY";
+          nextActionDesc = `In transit via ${confirmedShipment.courierName} (AWB: ${confirmedShipment.awbWaybill})`;
+        }
+
+        // Reconcile order-line quantities inside the transaction so the DB
+        // is fully consistent: zero out any stale production / raw-material
+        // quantities now that we know the parcel is in-transit or delivered.
+        // This prevents the allocation breakdown from showing misleading
+        // "in-production" or "pending RM" tallies after shipment.
+        for (const line of order.lines) {
+          await tx.orderLine.update({
+            where: { id: line.id },
+            data: {
+              pendingAssessmentQty: 0,
+              blockedRawMaterialQty: 0,
+              requiredProductionQty: 0,
+              allocatedUnpackedQty: 0,
+              allocatedPackedQty: line.quantity,
+              packedCompletedQty: line.quantity,
+              dispatchReadyQty: line.quantity,
+            },
+          });
+        }
+
+        // Resolve any open raw-material blocks so the queue is clean.
+        await tx.rawMaterialBlock.updateMany({
+          where: {
+            orderId: order.id,
+            status: { in: ["PENDING_ASSESSMENT", "BLOCKED"] },
+          },
+          data: { status: "RESOLVED", resolvedAt: new Date() },
+        });
+      } else if (totalBlockedRaw > 0) {
         detectedStage = "RAW_MATERIAL";
         activeBlocker = `Production blocked: ${totalBlockedRaw} unit(s) marked blocked due to unavailable raw material.`;
         nextActionDesc = `Review blocked raw-material queue entry and follow up with factory team`;

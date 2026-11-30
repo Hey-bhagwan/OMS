@@ -390,6 +390,11 @@ export class ShipmentService {
             reason: `Shipment #${parsed.awbWaybill} delivered via ${parsed.courierName}`,
           },
         });
+
+        // Fix allocation breakdown so the order lines no longer show
+        // "in-production" or "pending RM" quantities after delivery.
+        // Without this, a subsequent allocateOrder call could regress the stage.
+        await this.cleanupOrderLinesOnShipmentAdvance(matchedOrderId);
       } else if (parsed.normalizedStatus === "DELIVERY_EXCEPTION") {
         await prisma.order.update({
           where: { id: matchedOrderId },
