@@ -219,6 +219,35 @@ export const OrderInspectDrawer: React.FC<OrderInspectDrawerProps> = ({
   const handleStageTransition = async (targetStage: string) => {
     if (!order) return;
     if (targetStage === "DELIVERY" && order.internalStage === "DISPATCH") {
+      if (activeShipment?.awbWaybill) {
+        setHandoverAwb(activeShipment.awbWaybill);
+        const stdCouriers = [
+          "Blue Dart",
+          "Delhivery",
+          "Shiprocket Cargo",
+          "DTDC",
+          "Ekart Logistics",
+          "Amazon Shipping",
+          "Shadowfax",
+          "Xpressbees",
+          "DHL Express (Export)",
+          "FedEx",
+        ];
+        if (activeShipment.courierName && stdCouriers.includes(activeShipment.courierName)) {
+          setHandoverCourier(activeShipment.courierName);
+          setCustomHandoverCourier("");
+        } else if (activeShipment.courierName) {
+          setHandoverCourier("OTHER");
+          setCustomHandoverCourier(activeShipment.courierName);
+        } else {
+          setHandoverCourier("Blue Dart");
+          setCustomHandoverCourier("");
+        }
+      } else {
+        setHandoverAwb("");
+        setHandoverCourier("Blue Dart");
+        setCustomHandoverCourier("");
+      }
       setShowHandoverModal(true);
       return;
     }
@@ -517,6 +546,14 @@ export const OrderInspectDrawer: React.FC<OrderInspectDrawerProps> = ({
           { stage: "PRODUCTION", label: "Resume to Production", color: "bg-stone-700 hover:bg-stone-800 text-white" },
           { stage: "PACKING", label: "Resume to Packing", color: "bg-orange-600 hover:bg-orange-700 text-white" },
           { stage: "CANCELLED", label: "Cancel Order", color: "bg-red-50 hover:bg-red-100 text-red-700" },
+        ];
+      case "CANCELLED":
+        return [
+          { stage: "RAW_MATERIAL", label: "Restore to Raw Material", color: "bg-stone-700 hover:bg-stone-800 text-white" },
+          { stage: "PRODUCTION", label: "Restore to Production", color: "bg-stone-700 hover:bg-stone-800 text-white" },
+          { stage: "PACKING", label: "Restore to Packing", color: "bg-orange-600 hover:bg-orange-700 text-white" },
+          { stage: "DISPATCH", label: "Restore to Dispatch", color: "bg-purple-600 hover:bg-purple-700 text-white" },
+          { stage: "DELIVERY", label: "Restore to In Transit", color: "bg-teal-600 hover:bg-teal-700 text-white" },
         ];
       default:
         return [];
@@ -1184,7 +1221,9 @@ export const OrderInspectDrawer: React.FC<OrderInspectDrawerProps> = ({
               </button>
             </div>
             <p className="text-xs text-stone-500">
-              To move this parcel to Delivery, please assign the shipping company and tracking AWB.
+              {activeShipment?.awbWaybill
+                ? "Confirm the existing shipping partner and tracking AWB below to move this parcel to Delivery, or update them if needed."
+                : "To move this parcel to Delivery, please assign the shipping company and tracking AWB."}
             </p>
 
             <div>
