@@ -47,6 +47,13 @@ export function shouldUpdateShipmentStatus(
   if (newStatus === "RTO" || newStatus === "RETURNED") {
     return true; // Legitimate return transitions are always permitted
   }
+  // Allow recovering from transient exception/undelivered states back to active transit
+  if (
+    (currentStatus === "DELIVERY_EXCEPTION" || currentStatus === "UNDELIVERED") &&
+    (newStatus === "PICKED_UP" || newStatus === "IN_TRANSIT" || newStatus === "OUT_FOR_DELIVERY")
+  ) {
+    return true;
+  }
   // Allow status correction even if currently DELIVERED — the caller (carrier-status-check.service)
   // guards against re-checking truly confirmed shipments (those with a deliveredAt timestamp).
   // Webhook handler will still use precedence to block webhook regressions from DELIVERED.

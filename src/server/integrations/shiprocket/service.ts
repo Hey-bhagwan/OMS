@@ -152,11 +152,11 @@ export class ShipmentService {
 
         // 2. Check current active shipment
         const activeShipment = order.shipments?.find(
-          (s) => !s.awbWaybill.toUpperCase().startsWith("KOAL")
+          (s) => !/KOAL\d+/i.test(s.awbWaybill)
         ) || order.shipments?.[0];
 
         const isTemporaryPlaceholder = (awb?: string | null) =>
-          Boolean(awb && /^KOAL\d+$/i.test(awb.trim()));
+          Boolean(awb && /KOAL\d+/i.test(awb.trim()));
 
         // If order already has an active AWB that is different from incoming
         if (
@@ -254,7 +254,7 @@ export class ShipmentService {
         await prisma.shipment.deleteMany({
           where: {
             orderId: matchedOrderId,
-            awbWaybill: { startsWith: "KOAL", mode: "insensitive" },
+            awbWaybill: { contains: "KOAL", mode: "insensitive" },
           },
         }).catch(() => {});
       }
@@ -279,7 +279,7 @@ export class ShipmentService {
         await prisma.shipment.deleteMany({
           where: {
             orderId: matchedOrderId,
-            awbWaybill: { startsWith: "KOAL", mode: "insensitive" },
+            awbWaybill: { contains: "KOAL", mode: "insensitive" },
           },
         }).catch(() => {});
       }
