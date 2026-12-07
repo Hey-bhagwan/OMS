@@ -9,9 +9,11 @@ import { ColumnFilter } from "@/components/ui/ColumnFilter";
 import { DataTablePagination } from "@/components/ui/DataTablePagination";
 import { useTableFiltersAndPagination } from "@/components/ui/useTableFiltersAndPagination";
 import { DateSortHeader } from "@/components/ui/DateSortHeader";
+import { ItemsSkuDropdown } from "@/components/ItemsSkuDropdown";
 
 export const PackingView: React.FC<{ searchFilter?: string; onNavigateToOrder?: (orderId: string) => void }> = ({ searchFilter, onNavigateToOrder }) => {
   const [completingId, setCompletingId] = useState<string | null>(null);
+  const [openItemsTaskId, setOpenItemsTaskId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [showCompleted, setShowCompleted] = useState(false);
 
@@ -181,27 +183,14 @@ export const PackingView: React.FC<{ searchFilter?: string; onNavigateToOrder?: 
                 </th>
                 <th className="py-2.5 px-4 whitespace-nowrap">
                   <div className="flex items-center justify-between">
-                    <span>SKU / Item</span>
+                    <span>Items / SKU</span>
                     <ColumnFilter
                       columnId="skuCode"
-                      columnTitle="SKU"
+                      columnTitle="Items / SKU"
                       options={getDistinctValues("skuCode", (t) => t.skuCode)}
                       selectedValues={columnFilters["skuCode"] || []}
                       onApply={(vals) => setColumnFilter("skuCode", vals)}
                       onClear={() => clearColumnFilter("skuCode")}
-                    />
-                  </div>
-                </th>
-                <th className="py-2.5 px-4 text-center whitespace-nowrap">
-                  <div className="flex items-center justify-center space-x-1">
-                    <span>Qty</span>
-                    <ColumnFilter
-                      columnId="quantityRequired"
-                      columnTitle="Qty"
-                      options={getDistinctValues("quantityRequired", (t) => String(t.quantityRequired))}
-                      selectedValues={columnFilters["quantityRequired"] || []}
-                      onApply={(vals) => setColumnFilter("quantityRequired", vals)}
-                      onClear={() => clearColumnFilter("quantityRequired")}
                     />
                   </div>
                 </th>
@@ -275,11 +264,18 @@ export const PackingView: React.FC<{ searchFilter?: string; onNavigateToOrder?: 
                         title="Click to view in All Orders"
                       >{t.orderCode}</span>
                     </td>
-                    <td className="py-3 px-4">
-                      <span className="font-semibold text-stone-800 block">{t.skuCode}</span>
-                      <span className="text-[10px] text-stone-500 block truncate max-w-xs">{t.skuName}</span>
+                    <td className="py-3 px-4 relative">
+                      <ItemsSkuDropdown
+                        rowId={t.id}
+                        items={
+                          t.items && t.items.length > 0
+                            ? t.items
+                            : [{ id: "primary", skuCode: t.skuCode, skuName: t.skuName, quantity: t.quantityRequired || 1 }]
+                        }
+                        isOpen={openItemsTaskId === t.id}
+                        onToggle={setOpenItemsTaskId}
+                      />
                     </td>
-                    <td className="py-3 px-4 font-bold text-stone-900">{t.quantityRequired}</td>
                     <td className="py-3 px-4">
                       <span
                         className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${

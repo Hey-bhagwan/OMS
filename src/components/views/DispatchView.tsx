@@ -9,9 +9,11 @@ import { ColumnFilter } from "@/components/ui/ColumnFilter";
 import { DataTablePagination } from "@/components/ui/DataTablePagination";
 import { useTableFiltersAndPagination } from "@/components/ui/useTableFiltersAndPagination";
 import { DateSortHeader } from "@/components/ui/DateSortHeader";
+import { ItemsSkuDropdown } from "@/components/ItemsSkuDropdown";
 
 export const DispatchView: React.FC<{ searchFilter?: string; onNavigateToOrder?: (orderId: string) => void }> = ({ searchFilter, onNavigateToOrder }) => {
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
+  const [openItemsOrderId, setOpenItemsOrderId] = useState<string | null>(null);
   const [courierName, setCourierName] = useState("Blue Dart");
   const [customCourierName, setCustomCourierName] = useState("");
   const [awbWaybill, setAwbWaybill] = useState("");
@@ -225,27 +227,14 @@ export const DispatchView: React.FC<{ searchFilter?: string; onNavigateToOrder?:
                 </th>
                 <th className="py-2.5 px-4 whitespace-nowrap">
                   <div className="flex items-center justify-between">
-                    <span>SKU / Item</span>
+                    <span>Items / SKU</span>
                     <ColumnFilter
                       columnId="skuCode"
-                      columnTitle="SKU"
+                      columnTitle="Items / SKU"
                       options={getDistinctValues("skuCode", (o) => o.skuCode)}
                       selectedValues={columnFilters["skuCode"] || []}
                       onApply={(vals) => setColumnFilter("skuCode", vals)}
                       onClear={() => clearColumnFilter("skuCode")}
-                    />
-                  </div>
-                </th>
-                <th className="py-2.5 px-4 text-center whitespace-nowrap">
-                  <div className="flex items-center justify-center space-x-1">
-                    <span>Qty</span>
-                    <ColumnFilter
-                      columnId="quantity"
-                      columnTitle="Qty"
-                      options={getDistinctValues("quantity", (o) => String(o.quantity))}
-                      selectedValues={columnFilters["quantity"] || []}
-                      onApply={(vals) => setColumnFilter("quantity", vals)}
-                      onClear={() => clearColumnFilter("quantity")}
                     />
                   </div>
                 </th>
@@ -300,11 +289,11 @@ export const DispatchView: React.FC<{ searchFilter?: string; onNavigateToOrder?:
             <tbody className="divide-y divide-stone-100">
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-stone-400">Loading dispatch staging queue...</td>
+                  <td colSpan={8} className="py-12 text-center text-stone-400">Loading dispatch staging queue...</td>
                 </tr>
               ) : paginatedOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-stone-400">No orders awaiting dispatch handover.</td>
+                  <td colSpan={8} className="py-12 text-center text-stone-400">No orders awaiting dispatch handover.</td>
                 </tr>
               ) : (
                 paginatedOrders.map((o) => (
@@ -320,11 +309,18 @@ export const DispatchView: React.FC<{ searchFilter?: string; onNavigateToOrder?:
                       )}
                     </td>
                     <td className="py-2.5 px-4 text-stone-600">{o.channel}</td>
-                    <td className="py-2.5 px-4 font-semibold text-stone-800">
-                      {o.skuCode}
-                      <span className="block text-[10px] text-stone-400 font-normal truncate max-w-xs">{o.skuName}</span>
+                    <td className="py-2.5 px-4 relative">
+                      <ItemsSkuDropdown
+                        rowId={o.id}
+                        items={
+                          o.items && o.items.length > 0
+                            ? o.items
+                            : [{ id: "primary", skuCode: o.skuCode, skuName: o.skuName, quantity: o.quantity || 1 }]
+                        }
+                        isOpen={openItemsOrderId === o.id}
+                        onToggle={setOpenItemsOrderId}
+                      />
                     </td>
-                    <td className="py-2.5 px-4 font-bold text-stone-900">{o.quantity}</td>
                     <td className="py-2.5 px-4 text-stone-600">{o.shippingAddressCity || o.destinationCountry}</td>
                     <td className="py-2.5 px-4 text-stone-600">{formatShortDate(o.fulfillmentDeadline)}</td>
                     <td className="py-2.5 px-4">

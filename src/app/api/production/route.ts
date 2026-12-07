@@ -9,7 +9,13 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const status = searchParams.get("status");
 
-    const where: any = {};
+    const where: any = {
+      orderLine: {
+        order: {
+          internalStage: "PRODUCTION",
+        },
+      },
+    };
     if (status) where.status = status;
 
     const tasks = await prisma.productionOrder.findMany({

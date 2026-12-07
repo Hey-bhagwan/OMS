@@ -33,6 +33,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       return NextResponse.json({ error: "Production order not found" }, { status: 404 });
     }
 
+    const orderStage = task.orderLine?.order?.internalStage;
+    if (orderStage && ["DELIVERY", "DELIVERED", "CANCELLED", "RETURNED", "RTO", "DISPATCH"].includes(orderStage)) {
+      return NextResponse.json(
+        { error: `Cannot complete production: order is already in ${orderStage} stage` },
+        { status: 400 }
+      );
+    }
+
     const remainingRequired = task.quantityRequired - task.quantityCompleted;
     if (qtyToComplete > remainingRequired) {
       return NextResponse.json(

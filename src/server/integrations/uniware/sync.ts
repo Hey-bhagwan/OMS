@@ -512,18 +512,7 @@ export class UniwareSyncService {
       | "URGENT"
       | "OVERDUE" = "NORMAL";
 
-    if (
-      ["COMPLETE", "DELIVERED", "SHIPPED"].includes(
-        uniwareStatus,
-      ) ||
-      hasShippedPackage
-    ) {
-      initialStage = "DELIVERY";
-      nextAction =
-        "Review shipping package and dispatch status in Uniware";
-      priorityScore = 20;
-      priorityLabel = "LOW";
-    } else if (uniwareStatus === "CANCELLED") {
+    if (uniwareStatus === "CANCELLED") {
       initialStage = "CANCELLED";
       nextAction = "Order cancelled in Uniware";
       priorityScore = 0;
@@ -745,9 +734,6 @@ export class UniwareSyncService {
           },
         });
       } else {
-        const isCompleted =
-          initialStage === "DELIVERY";
-
         await prisma.orderLine.create({
           data: {
             orderId: order.id,
@@ -758,9 +744,9 @@ export class UniwareSyncService {
             status: String(
               item.itemStatus || uniwareStatus,
             ),
-            allocatedPackedQty: isCompleted ? qty : 0,
-            packedCompletedQty: isCompleted ? qty : 0,
-            dispatchReadyQty: isCompleted ? qty : 0,
+            allocatedPackedQty: 0,
+            packedCompletedQty: 0,
+            dispatchReadyQty: 0,
           },
         });
       }
@@ -775,8 +761,9 @@ export class UniwareSyncService {
         const packageCode = String(pkg.code || "").trim();
         const awb = trackingNum || packageCode;
 
-        if (awb) {
-          const isRealTracking = Boolean(trackingNum && !/^KOAL\d+$/i.test(trackingNum));
+        // Ignore pseudo/placeholder AWBs containing "koal" (treat order as without AWB)
+        if (awb && !/koal/i.test(awb)) {
+          const isRealTracking = Boolean(trackingNum && !/koal/i.test(trackingNum));
 
           // If this package now has a real courier tracking number, clean up any previous dummy/placeholder
           // KOAL shipment created for this order so we don't display duplicate rows.
