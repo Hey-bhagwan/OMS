@@ -37,7 +37,14 @@ export async function GET() {
         ),
         'packing', (
           SELECT coalesce(json_agg(json_build_object('status', status, 'count', c)), '[]'::json)
-          FROM (SELECT status, count(*) as c FROM "PackingTask" GROUP BY status) pt
+          FROM (
+            SELECT pt.status, count(*) as c
+            FROM "PackingTask" pt
+            JOIN "OrderLine" ol ON ol.id = pt."orderLineId"
+            JOIN "Order" o ON o.id = ol."orderId"
+            WHERE o."internalStage" = 'PACKING'
+            GROUP BY pt.status
+          ) pt
         ),
         'inTransitOrders', (
           SELECT count(DISTINCT s."orderId")
