@@ -2,6 +2,7 @@ import { prisma } from "../../db/prisma";
 import { parseShipmentWebhookPayload, shouldUpdateShipmentStatus } from "./parser";
 import { NormalizedShipmentEvent } from "./types";
 import { uniwareSyncService } from "../uniware/sync";
+import { calculateOrderPriority } from "../../services/workflow.service";
 
 export class ShipmentService {
   /**
@@ -396,21 +397,49 @@ export class ShipmentService {
         // Without this, a subsequent allocateOrder call could regress the stage.
         await this.cleanupOrderLinesOnShipmentAdvance(matchedOrderId);
       } else if (parsed.normalizedStatus === "DELIVERY_EXCEPTION") {
+        const order = await prisma.order.findUnique({
+          where: { id: matchedOrderId },
+          select: { fulfillmentDeadline: true, createdAt: true },
+        });
+        const blocker = parsed.activityDescription || "Delivery exception reported by courier";
+        const priority = order
+          ? calculateOrderPriority({
+              fulfillmentDeadline: order.fulfillmentDeadline,
+              internalStage: "DELIVERY_EXCEPTION",
+              blockerReason: blocker,
+              createdAt: order.createdAt,
+            })
+          : null;
         await prisma.order.update({
           where: { id: matchedOrderId },
           data: {
             internalStage: "DELIVERY_EXCEPTION",
-            blockerReason: parsed.activityDescription || "Delivery exception reported by courier",
+            blockerReason: blocker,
             nextAction: "Coordinate with customer and courier for re-attempt",
+            ...(priority ? { priorityScore: priority.score, priorityLabel: priority.label } : {}),
           },
         });
       } else if (parsed.normalizedStatus === "RTO" || parsed.normalizedStatus === "RETURNED") {
+        const order = await prisma.order.findUnique({
+          where: { id: matchedOrderId },
+          select: { fulfillmentDeadline: true, createdAt: true },
+        });
+        const blocker = "Package in Return to Origin workflow";
+        const priority = order
+          ? calculateOrderPriority({
+              fulfillmentDeadline: order.fulfillmentDeadline,
+              internalStage: "RTO",
+              blockerReason: blocker,
+              createdAt: order.createdAt,
+            })
+          : null;
         await prisma.order.update({
           where: { id: matchedOrderId },
           data: {
             internalStage: "RTO",
-            blockerReason: "Package in Return to Origin workflow",
+            blockerReason: blocker,
             nextAction: "Inspect return parcel upon arrival at warehouse",
+            ...(priority ? { priorityScore: priority.score, priorityLabel: priority.label } : {}),
           },
         });
       } else if (
@@ -421,15 +450,23 @@ export class ShipmentService {
         // Guard: only move forward if the order is still in a pre-dispatch stage.
         const order = await prisma.order.findUnique({
           where: { id: matchedOrderId },
-          select: { internalStage: true },
+          select: { internalStage: true, fulfillmentDeadline: true, createdAt: true },
         });
 
         const preDispatchStages = ["RAW_MATERIAL", "PRODUCTION", "PACKING"];
         if (order && preDispatchStages.includes(order.internalStage)) {
+          const priority = calculateOrderPriority({
+            fulfillmentDeadline: order.fulfillmentDeadline,
+            internalStage: "DISPATCH",
+            blockerReason: null,
+            createdAt: order.createdAt,
+          });
           await prisma.order.update({
             where: { id: matchedOrderId },
             data: {
               internalStage: "DISPATCH",
+              priorityScore: priority.score,
+              priorityLabel: priority.label,
               nextAction: `Shipment created via ${parsed.courierName} (AWB: ${parsed.awbWaybill}). Awaiting courier pickup.`,
               blockerReason: null,
             },
@@ -456,15 +493,23 @@ export class ShipmentService {
         // Guard: only move forward if the order has not yet reached DELIVERY or a terminal state.
         const order = await prisma.order.findUnique({
           where: { id: matchedOrderId },
-          select: { internalStage: true },
+          select: { internalStage: true, fulfillmentDeadline: true, createdAt: true },
         });
 
         const preDeliveryStages = ["RAW_MATERIAL", "PRODUCTION", "PACKING", "DISPATCH"];
         if (order && preDeliveryStages.includes(order.internalStage)) {
+          const priority = calculateOrderPriority({
+            fulfillmentDeadline: order.fulfillmentDeadline,
+            internalStage: "DELIVERY",
+            blockerReason: null,
+            createdAt: order.createdAt,
+          });
           await prisma.order.update({
             where: { id: matchedOrderId },
             data: {
               internalStage: "DELIVERY",
+              priorityScore: priority.score,
+              priorityLabel: priority.label,
               nextAction: `In transit via ${parsed.courierName} (AWB: ${parsed.awbWaybill}) — status: ${parsed.normalizedStatus}`,
               blockerReason: null,
             },

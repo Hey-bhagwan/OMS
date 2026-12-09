@@ -2,46 +2,63 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/server/db/prisma";
 import { getSessionUser } from "@/server/auth/session";
 import { STATUS_PRECEDENCE } from "@/server/integrations/shiprocket/parser";
+import { calculateOrderPriority, compareOrdersByPriority } from "@/server/services/workflow.service";
 
 export async function GET(req: NextRequest) {
   try {
     const user = await getSessionUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const requestNow = new Date();
     const orders = await prisma.order.findMany({
       where: { internalStage: "DISPATCH" },
-      orderBy: [{ priorityScore: "desc" }, { createdAt: "asc" }],
       include: {
         lines: { include: { sku: true } },
         shipments: true,
       },
     });
 
+    const mappedOrders = orders
+      .map((o) => {
+        const priorityInfo = calculateOrderPriority({
+          fulfillmentDeadline: o.fulfillmentDeadline,
+          internalStage: o.internalStage,
+          blockerReason: o.blockerReason,
+          createdAt: o.createdAt,
+          now: requestNow,
+        });
+
+        return {
+          id: o.id,
+          orderCode: o.uniwareOrderCode,
+          displayOrderCode: o.displayOrderCode,
+          channel: o.channel,
+          destinationCountry: o.destinationCountry,
+          shippingAddressCity: o.shippingAddressCity,
+          skuCode: o.lines[0]?.sku.code || "N/A",
+          skuName: o.lines[0]?.sku.name || "N/A",
+          quantity: o.lines.reduce((acc, l) => acc + l.quantity, 0),
+          items: o.lines.map((l) => ({
+            skuCode: l.sku.code,
+            skuName: l.sku.name,
+            quantity: l.quantity,
+          })),
+          packedCompletedQty: o.lines.reduce((acc, l) => acc + l.packedCompletedQty, 0),
+          fulfillmentDeadline: o.fulfillmentDeadline,
+          priorityLabel: priorityInfo.label,
+          priorityScore: priorityInfo.score,
+          createdAt: o.createdAt,
+          blocker: o.blockerReason,
+          nextAction: o.nextAction || "Assign courier & record AWB",
+          awb: o.shipments[0]?.awbWaybill || null,
+          courier: o.shipments[0]?.courierName || null,
+          shipmentStatus: o.shipments[0]?.normalizedStatus || "PENDING_DISPATCH",
+        };
+      })
+      .sort(compareOrdersByPriority);
+
     return NextResponse.json({
       success: true,
-      orders: orders.map((o) => ({
-        id: o.id,
-        orderCode: o.uniwareOrderCode,
-        displayOrderCode: o.displayOrderCode,
-        channel: o.channel,
-        destinationCountry: o.destinationCountry,
-        shippingAddressCity: o.shippingAddressCity,
-        skuCode: o.lines[0]?.sku.code || "N/A",
-        skuName: o.lines[0]?.sku.name || "N/A",
-        quantity: o.lines.reduce((acc, l) => acc + l.quantity, 0),
-        items: o.lines.map((l) => ({
-          skuCode: l.sku.code,
-          skuName: l.sku.name,
-          quantity: l.quantity,
-        })),
-        packedCompletedQty: o.lines.reduce((acc, l) => acc + l.packedCompletedQty, 0),
-        fulfillmentDeadline: o.fulfillmentDeadline,
-        priorityLabel: o.priorityLabel,
-        blocker: o.blockerReason,
-        nextAction: o.nextAction || "Assign courier & record AWB",
-        awb: o.shipments[0]?.awbWaybill || null,
-        courier: o.shipments[0]?.courierName || null,
-        shipmentStatus: o.shipments[0]?.normalizedStatus || "PENDING_DISPATCH",
-      })),
+      orders: mappedOrders,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);

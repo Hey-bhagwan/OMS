@@ -2,6 +2,7 @@ import { prisma } from "../db/prisma";
 import { uniwareClient } from "./uniware/client";
 import { mapToNormalizedStatus, shouldUpdateShipmentStatus } from "./shiprocket/parser";
 import { NormalizedShipmentStatus } from "@prisma/client";
+import { calculateOrderPriority } from "../services/workflow.service";
 
 export interface StatusCheckResult {
   shipmentId: string;
@@ -352,13 +353,21 @@ export class CarrierStatusCheckService {
       } else if (["PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY"].includes(targetStatus)) {
         const order = await prisma.order.findUnique({
           where: { id: shipment.orderId },
-          select: { internalStage: true },
+          select: { internalStage: true, fulfillmentDeadline: true, createdAt: true },
         });
         if (order && ["RAW_MATERIAL", "PRODUCTION", "PACKING", "DISPATCH"].includes(order.internalStage)) {
+          const priority = calculateOrderPriority({
+            fulfillmentDeadline: order.fulfillmentDeadline,
+            internalStage: "DELIVERY",
+            blockerReason: null,
+            createdAt: order.createdAt,
+          });
           await prisma.order.update({
             where: { id: shipment.orderId },
             data: {
               internalStage: "DELIVERY",
+              priorityScore: priority.score,
+              priorityLabel: priority.label,
               nextAction: `In transit via ${updated.courierName} (AWB: ${updated.awbWaybill}) — status: ${targetStatus}`,
               blockerReason: null,
             },

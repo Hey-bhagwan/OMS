@@ -291,8 +291,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateToTab, o
         onClose={() => setSelectedOrder(null)}
         onOrderUpdate={(updated) => {
           setSelectedOrder(updated);
+          mutate((prev: any) => {
+            if (!prev || !prev.priorityOrders) return prev;
+            return {
+              ...prev,
+              priorityOrders: prev.priorityOrders.map((o: any) =>
+                o.id === updated.id
+                  ? {
+                      ...o,
+                      currentStage: updated.internalStage ?? o.currentStage,
+                      priorityLabel: updated.priorityLabel ?? o.priorityLabel,
+                      priorityScore: updated.priorityScore ?? o.priorityScore,
+                      blocker: updated.blockerReason ?? "None",
+                      nextAction: updated.nextAction ?? o.nextAction,
+                    }
+                  : o
+              ),
+            };
+          });
         }}
         onRefresh={() => {
+          refetch();
           if (selectedOrder) viewOrderDetails(selectedOrder.id);
         }}
       />

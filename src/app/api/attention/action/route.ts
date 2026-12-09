@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/server/db/prisma";
 import { getSessionUser } from "@/server/auth/session";
+import { calculateOrderPriority } from "@/server/services/workflow.service";
 import { shipmentService } from "@/server/integrations/shiprocket/service";
 
 export async function POST(req: NextRequest) {
@@ -114,13 +115,20 @@ export async function POST(req: NextRequest) {
 
       // Advance order stage to DELIVERY (or DELIVERED)
       const nextStage = shipment.normalizedStatus === "DELIVERED" ? "DELIVERED" : "DELIVERY";
+      const priority = calculateOrderPriority({
+        fulfillmentDeadline: targetOrder.fulfillmentDeadline,
+        internalStage: nextStage,
+        blockerReason: null,
+        createdAt: targetOrder.createdAt,
+      });
       await prisma.order.update({
         where: { id: targetOrder.id },
         data: {
           internalStage: nextStage,
           nextAction: `Shipping reconciled: Tracking via ${shipment.courierName} (AWB: ${incomingAwb})`,
           blockerReason: null,
-          priorityScore: nextStage === "DELIVERED" ? 0 : 40,
+          priorityScore: priority.score,
+          priorityLabel: priority.label,
         },
       });
 

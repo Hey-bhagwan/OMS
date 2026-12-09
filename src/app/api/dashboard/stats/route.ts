@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/server/db/prisma";
 import { startOfDay, subDays } from "date-fns";
-import { calculateOrderPriority } from "@/server/services/workflow.service";
+import { calculateOrderPriority, compareOrdersByPriority } from "@/server/services/workflow.service";
 import { getSessionUser } from "@/server/auth/session";
 
 export const dynamic = "force-dynamic";
@@ -88,15 +88,15 @@ export async function GET() {
     const shipmentCounts: any[] = statsData.shipments || [];
     const stockGroups: any[] = statsData.stock || [];
 
-    // 2. Priority orders with lean selects — exclude terminal stages that need no action
+    // 2. Priority orders with lean selects — exclude terminal stages that need no action.
+    // Fetch all eligible orders, compute current priority, sort deterministically, then take top 12.
+    const requestNow = new Date();
     const latestPriorityOrders = await prisma.order.findMany({
-      take: 12,
       where: {
         internalStage: {
           notIn: ["CANCELLED", "DELIVERED", "RETURNED"],
         },
       },
-      orderBy: [{ priorityScore: "desc" }, { createdAt: "asc" }],
       select: {
         id: true,
         uniwareOrderCode: true,
@@ -255,6 +255,7 @@ export async function GET() {
           internalStage: o.internalStage,
           blockerReason: o.blockerReason,
           createdAt: o.createdAt,
+          now: requestNow,
         });
 
         return {
@@ -282,7 +283,9 @@ export async function GET() {
           priorityReason: priorityInfo.reason,
           createdAt: o.createdAt,
         };
-      }),
+      })
+        .sort(compareOrdersByPriority)
+        .slice(0, 12),
       stockTrends: daysTrend,
       stageDistribution: [
         { stage: "Raw Material (Assessment/Blocked)", count: pendingAssessmentsCount + blockedRawCount },

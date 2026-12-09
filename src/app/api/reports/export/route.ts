@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/server/db/prisma";
 import ExcelJS from "exceljs";
 import { format } from "date-fns";
+import { calculateOrderPriority } from "@/server/services/workflow.service";
 import { getSessionUser } from "@/server/auth/session";
 
 export async function GET(req: NextRequest) {
@@ -37,7 +38,15 @@ export async function GET(req: NextRequest) {
         orderBy: { createdAt: "desc" },
       });
 
+      const requestNow = new Date();
       for (const o of orders) {
+        const priorityInfo = calculateOrderPriority({
+          fulfillmentDeadline: o.fulfillmentDeadline,
+          internalStage: o.internalStage,
+          blockerReason: o.blockerReason,
+          createdAt: o.createdAt,
+          now: requestNow,
+        });
         sheet.addRow({
           uniwareOrderCode: o.uniwareOrderCode,
           displayOrderCode: o.displayOrderCode || "-",
@@ -47,7 +56,7 @@ export async function GET(req: NextRequest) {
           packagingType: o.packagingType,
           shippingAddressCity: o.shippingAddressCity || "-",
           totalAmount: Number(o.totalAmount),
-          priorityLabel: o.priorityLabel,
+          priorityLabel: priorityInfo.label,
           fulfillmentDeadline: o.fulfillmentDeadline ? format(new Date(o.fulfillmentDeadline), "yyyy-MM-dd HH:mm") : "-",
           blockerReason: o.blockerReason || "None",
           nextAction: o.nextAction || "-",

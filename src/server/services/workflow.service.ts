@@ -13,9 +13,10 @@ export function calculateOrderPriority(params: {
   internalStage: InternalStage;
   blockerReason?: string | null;
   createdAt: Date;
+  now?: Date;
 }): PriorityCalculationResult {
   const { fulfillmentDeadline, internalStage, blockerReason, createdAt } = params;
-  const now = new Date();
+  const now = params.now ?? new Date();
 
   // If order is cancelled, priority score is 0 and status is CANCELLED
   if (internalStage === "CANCELLED") {
@@ -109,6 +110,40 @@ export function calculateOrderPriority(params: {
   const reasonStr = reasons.length > 0 ? reasons.join(" • ") : `Standard fulfillment priority (${label})`;
 
   return { score, label, isOverdue, reason: reasonStr };
+}
+
+/**
+ * Deterministic comparator for priority-sorted order lists:
+ * 1. priorityScore descending
+ * 2. fulfillmentDeadline ascending (nulls last)
+ * 3. createdAt ascending
+ * 4. id ascending
+ */
+export function compareOrdersByPriority<
+  T extends {
+    priorityScore: number;
+    fulfillmentDeadline?: Date | string | null;
+    createdAt: Date | string;
+    id: string;
+  }
+>(a: T, b: T): number {
+  if (b.priorityScore !== a.priorityScore) {
+    return b.priorityScore - a.priorityScore;
+  }
+
+  const aDeadline = a.fulfillmentDeadline ? new Date(a.fulfillmentDeadline).getTime() : Number.POSITIVE_INFINITY;
+  const bDeadline = b.fulfillmentDeadline ? new Date(b.fulfillmentDeadline).getTime() : Number.POSITIVE_INFINITY;
+  if (aDeadline !== bDeadline) {
+    return aDeadline - bDeadline;
+  }
+
+  const aCreated = new Date(a.createdAt).getTime();
+  const bCreated = new Date(b.createdAt).getTime();
+  if (aCreated !== bCreated) {
+    return aCreated - bCreated;
+  }
+
+  return a.id.localeCompare(b.id);
 }
 
 export interface WorkflowEvaluationResult {

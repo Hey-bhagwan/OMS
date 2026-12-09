@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/server/db/prisma";
 import { getSessionUser } from "@/server/auth/session";
+import { calculateOrderPriority } from "@/server/services/workflow.service";
 
 export async function GET(req: NextRequest) {
   try {
@@ -37,8 +38,17 @@ export async function GET(req: NextRequest) {
       },
     });
 
+    const requestNow = new Date();
     return NextResponse.json({
-      tasks: tasks.map((t) => ({
+      tasks: tasks.map((t) => {
+        const priorityInfo = calculateOrderPriority({
+          fulfillmentDeadline: t.order.fulfillmentDeadline,
+          internalStage: t.order.internalStage,
+          blockerReason: t.order.blockerReason,
+          createdAt: t.order.createdAt,
+          now: requestNow,
+        });
+        return {
         id: t.id,
         code: t.code,
         orderId: t.orderId,
@@ -54,7 +64,8 @@ export async function GET(req: NextRequest) {
         specialInstructions: t.specialInstructions,
         status: t.status,
         fulfillmentDeadline: t.order.fulfillmentDeadline,
-        priorityLabel: t.order.priorityLabel,
+        priorityLabel: priorityInfo.label,
+        priorityScore: priorityInfo.score,
         createdAt: t.createdAt,
         items: t.order?.lines?.map((l) => ({
           skuCode: l.sku.code,
@@ -67,7 +78,8 @@ export async function GET(req: NextRequest) {
             quantity: t.quantityRequired,
           },
         ],
-      })),
+        };
+      }),
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);

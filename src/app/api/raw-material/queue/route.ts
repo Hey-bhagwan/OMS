@@ -58,7 +58,6 @@ export async function GET(req: NextRequest) {
               internalStage: true,
               fulfillmentDeadline: true,
               packagingType: true,
-              priorityLabel: true,
               createdAt: true,
               lines: {
                 select: {

@@ -1,6 +1,6 @@
 import { prisma } from "../../db/prisma";
 import { uniwareClient } from "./client";
-import { workflowService } from "../../services/workflow.service";
+import { workflowService, calculateOrderPriority } from "../../services/workflow.service";
 import { SyncStatus } from "@prisma/client";
 
 export interface SyncOrderSummary {
@@ -503,26 +503,33 @@ export class UniwareSyncService {
     let nextAction =
       "Check finished-goods inventory and allocate available quantity; manufacture any shortage";
 
-    let priorityScore = 50;
-
-    let priorityLabel:
-      | "LOW"
-      | "NORMAL"
-      | "HIGH"
-      | "URGENT"
-      | "OVERDUE" = "NORMAL";
-
     if (uniwareStatus === "CANCELLED") {
       initialStage = "CANCELLED";
       nextAction = "Order cancelled in Uniware";
-      priorityScore = 0;
-      priorityLabel = "LOW";
     }
 
     // Check if this order has already been imported.
     const existingOrder = await prisma.order.findUnique({
       where: { uniwareOrderCode },
     });
+
+    const initialPriority = calculateOrderPriority({
+      fulfillmentDeadline,
+      internalStage: initialStage,
+      blockerReason: null,
+      createdAt: displayOrderDateTime || new Date(),
+    });
+    const priorityScore = initialPriority.score;
+    const priorityLabel = initialPriority.label;
+
+    const existingPriority = existingOrder
+      ? calculateOrderPriority({
+          fulfillmentDeadline,
+          internalStage: existingOrder.internalStage,
+          blockerReason: existingOrder.blockerReason,
+          createdAt: existingOrder.createdAt,
+        })
+      : null;
 
     // Extract items: Uniware order items can be returned under saleOrderItems,
     // saleOrderItemDTOs, or derived from shippingPackages[].items
@@ -598,13 +605,18 @@ export class UniwareSyncService {
         displayOrderDateTime,
         fulfillmentDeadline,
 
-        // Preserve the internal workflow for existing orders.
+        // Preserve the internal workflow for existing orders, but keep priority in sync.
         ...(!existingOrder
           ? {
               internalStage: initialStage,
               nextAction,
               priorityScore,
               priorityLabel,
+            }
+          : existingPriority
+          ? {
+              priorityScore: existingPriority.score,
+              priorityLabel: existingPriority.label,
             }
           : {}),
       },

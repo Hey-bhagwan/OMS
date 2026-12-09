@@ -3,6 +3,7 @@ import { prisma } from "@/server/db/prisma";
 import { getSessionUser } from "@/server/auth/session";
 import { shouldUpdateShipmentStatus } from "@/server/integrations/shiprocket/parser";
 import { NormalizedShipmentStatus } from "@prisma/client";
+import { calculateOrderPriority } from "@/server/services/workflow.service";
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   try {
@@ -83,21 +84,41 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           },
         });
       } else if (updatedStatus === "DELIVERY_EXCEPTION") {
+        const blocker = activity || "Delivery exception flagged";
+        const priority = shipment.order
+          ? calculateOrderPriority({
+              fulfillmentDeadline: shipment.order.fulfillmentDeadline,
+              internalStage: "DELIVERY_EXCEPTION",
+              blockerReason: blocker,
+              createdAt: shipment.order.createdAt,
+            })
+          : null;
         await prisma.order.update({
           where: { id: shipment.orderId },
           data: {
             internalStage: "DELIVERY_EXCEPTION",
-            blockerReason: activity || "Delivery exception flagged",
+            blockerReason: blocker,
             nextAction: "Coordinate with customer and courier for re-attempt",
+            ...(priority ? { priorityScore: priority.score, priorityLabel: priority.label } : {}),
           },
         });
       } else if (updatedStatus === "RTO" || updatedStatus === "RETURNED") {
+        const blocker = "Package in Return to Origin workflow";
+        const priority = shipment.order
+          ? calculateOrderPriority({
+              fulfillmentDeadline: shipment.order.fulfillmentDeadline,
+              internalStage: "RTO",
+              blockerReason: blocker,
+              createdAt: shipment.order.createdAt,
+            })
+          : null;
         await prisma.order.update({
           where: { id: shipment.orderId },
           data: {
             internalStage: "RTO",
-            blockerReason: "Package in Return to Origin workflow",
+            blockerReason: blocker,
             nextAction: "Inspect return parcel upon arrival at warehouse",
+            ...(priority ? { priorityScore: priority.score, priorityLabel: priority.label } : {}),
           },
         });
       }
