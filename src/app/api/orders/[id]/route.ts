@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/server/db/prisma";
 import { getSessionUser } from "@/server/auth/session";
 import { STATUS_PRECEDENCE } from "@/server/integrations/shiprocket/parser";
+import { workflowService } from "@/server/services/workflow.service";
 
 // Any shipment status at PICKED_UP or beyond means the parcel is physically with the courier.
 // Orders in these pre-delivery stages should be advanced to DELIVERY automatically.
@@ -148,8 +149,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
           provider: "SHIPROCKET",
           courierName: trimmedCourier,
           awbWaybill: trimmedAwb,
-          normalizedStatus: order.internalStage === "DELIVERED" ? "DELIVERED" : "PICKED_UP",
-          dispatchedAt: now,
+          normalizedStatus: order.internalStage === "DELIVERED" ? "DELIVERED" : "SHIPMENT_CREATED",
           deliveredAt: order.internalStage === "DELIVERED" ? now : undefined,
           currentScanActivity: `AWB recorded: ${trimmedAwb} (${trimmedCourier})`,
         },
@@ -221,6 +221,180 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
 
     return NextResponse.json({ success: true, shipment: updatedShipment, advancedToDelivery: shouldAdvanceToDelivery });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: msg }, { status: 500 });
+  }
+}
+
+export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
+  try {
+    const user = await getSessionUser();
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const body = await req.json();
+    const {
+      displayOrderCode,
+      channel,
+      destinationCountry,
+      shippingAddressCity,
+      shippingAddressState,
+      isCod,
+      fulfillmentDeadline,
+      staffRemark,
+      totalAmount: customTotalAmount,
+      lines,
+    } = body;
+
+    const existing = await prisma.order.findUnique({
+      where: { id: params.id },
+      include: { lines: true },
+    });
+
+    if (!existing) {
+      return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+
+    if (Array.isArray(lines)) {
+      if (lines.length === 0) {
+        return NextResponse.json({ error: "Order must have at least one item line" }, { status: 400 });
+      }
+      for (const l of lines) {
+        if (!l.skuId || !Number.isFinite(Number(l.quantity)) || Number(l.quantity) <= 0) {
+          return NextResponse.json(
+            { error: "Each order line must have a valid SKU and quantity > 0" },
+            { status: 400 }
+          );
+        }
+      }
+    }
+
+    const country = destinationCountry
+      ? String(destinationCountry).trim().toUpperCase()
+      : existing.destinationCountry;
+    const isExport = country !== "IN";
+
+    const updatedOrder = await prisma.$transaction(async (tx) => {
+      let computedTotal = Number(existing.totalAmount);
+
+      if (Array.isArray(lines)) {
+        const incomingIds = new Set(
+          lines.filter((l: any) => l.id).map((l: any) => String(l.id))
+        );
+
+        // Delete removed lines
+        for (const oldLine of existing.lines) {
+          if (!incomingIds.has(oldLine.id)) {
+            await tx.orderLine.delete({ where: { id: oldLine.id } });
+          }
+        }
+
+        computedTotal = 0;
+        for (const l of lines) {
+          const qty = Math.max(1, parseInt(String(l.quantity), 10));
+          const uPrice =
+            l.unitPrice !== undefined && Number.isFinite(Number(l.unitPrice))
+              ? Number(l.unitPrice)
+              : 0;
+          computedTotal += qty * uPrice;
+
+          if (l.id && existing.lines.some((ol) => ol.id === l.id)) {
+            await tx.orderLine.update({
+              where: { id: l.id },
+              data: {
+                skuId: l.skuId,
+                quantity: qty,
+                unitPrice: uPrice,
+              },
+            });
+          } else {
+            await tx.orderLine.create({
+              data: {
+                orderId: existing.id,
+                skuId: l.skuId,
+                quantity: qty,
+                unitPrice: uPrice,
+                status: "CREATED",
+              },
+            });
+          }
+        }
+      }
+
+      const finalTotal =
+        customTotalAmount !== undefined && Number.isFinite(Number(customTotalAmount))
+          ? Number(customTotalAmount)
+          : computedTotal;
+
+      return tx.order.update({
+        where: { id: existing.id },
+        data: {
+          displayOrderCode:
+            displayOrderCode !== undefined
+              ? String(displayOrderCode).trim() || null
+              : existing.displayOrderCode,
+          channel: channel ? String(channel).trim().toUpperCase() : existing.channel,
+          destinationCountry: country,
+          packagingType: isExport ? "EXPORT" : "DOMESTIC",
+          currency: country === "IN" ? "INR" : "USD",
+          shippingAddressCity:
+            shippingAddressCity !== undefined
+              ? String(shippingAddressCity).trim() || null
+              : existing.shippingAddressCity,
+          shippingAddressState:
+            shippingAddressState !== undefined
+              ? String(shippingAddressState).trim() || null
+              : existing.shippingAddressState,
+          isCod: isCod !== undefined ? Boolean(isCod) : existing.isCod,
+          fulfillmentDeadline: fulfillmentDeadline
+            ? new Date(fulfillmentDeadline)
+            : existing.fulfillmentDeadline,
+          staffRemark:
+            staffRemark !== undefined
+              ? String(staffRemark).trim() || null
+              : existing.staffRemark,
+          totalAmount: finalTotal,
+        },
+        include: {
+          lines: {
+            include: { sku: true },
+          },
+        },
+      });
+    });
+
+    if (Array.isArray(lines)) {
+      if (["RAW_MATERIAL", "ON_HOLD"].includes(existing.internalStage)) {
+        await workflowService.allocateOrder(existing.id, user.id);
+      } else {
+        const currentLines = await prisma.orderLine.findMany({ where: { orderId: existing.id } });
+        for (const l of currentLines) {
+          await prisma.orderLine.update({
+            where: { id: l.id },
+            data: {
+              pendingAssessmentQty: 0,
+              blockedRawMaterialQty: 0,
+              allocatedPackedQty: l.quantity,
+            },
+          });
+        }
+        await prisma.order.update({
+          where: { id: existing.id },
+          data: { blockerReason: null },
+        });
+      }
+    }
+
+    const refreshedOrder = await prisma.order.findUnique({
+      where: { id: existing.id },
+      include: {
+        lines: {
+          include: { sku: true },
+        },
+      },
+    });
+
+    return NextResponse.json({ success: true, order: refreshedOrder || updatedOrder });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ error: msg }, { status: 500 });

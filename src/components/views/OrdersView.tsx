@@ -16,7 +16,9 @@ import {
   Clock,
   UserCheck,
   FilterX,
+  Plus,
 } from "lucide-react";
+import { AddOrderModal } from "@/components/AddOrderModal";
 import { formatShortDate, formatDate } from "@/lib/utils";
 import { useCachedFetch } from "@/lib/useCachedFetch";
 import { OrderPrintView } from "@/components/OrderPrintView";
@@ -86,6 +88,7 @@ export const OrdersView: React.FC<{
   const [stageFilter, setStageFilter] = useState<string>("");
   const [channelFilter, setChannelFilter] = useState<string>("");
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
+  const [showAddOrderModal, setShowAddOrderModal] = useState(false);
   const [inspectLoading, setInspectLoading] = useState(false);
   const [loadingOrderId, setLoadingOrderId] = useState<string | null>(null);
   const [isTransitioning, setIsTransitioning] = useState(false);
@@ -343,6 +346,13 @@ export const OrdersView: React.FC<{
         </div>
 
         <div className="flex items-center space-x-2">
+          <button
+            onClick={() => setShowAddOrderModal(true)}
+            className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-white bg-stone-900 hover:bg-stone-800 rounded-md transition"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Order</span>
+          </button>
           <button
             onClick={() => window.print()}
             className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-md transition"
@@ -766,6 +776,16 @@ export const OrdersView: React.FC<{
         }}
         onRefresh={() => {
           if (selectedOrder) viewOrderDetails(selectedOrder.id);
+        }}
+      />
+
+      <AddOrderModal
+        isOpen={showAddOrderModal}
+        onClose={() => setShowAddOrderModal(false)}
+        onSuccess={(msg) => {
+          setTransitionMsg(msg);
+          fetchOrders();
+          setTimeout(() => setTransitionMsg(null), 5000);
         }}
       />
     </div>

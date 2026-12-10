@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/server/db/prisma";
 import { startOfDay, subDays } from "date-fns";
 import { calculateOrderPriority, compareOrdersByPriority } from "@/server/services/workflow.service";
@@ -6,10 +6,12 @@ import { getSessionUser } from "@/server/auth/session";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const user = await getSessionUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const { searchParams } = new URL(req.url);
+    const queueFilter = searchParams.get("queueFilter") || "all";
     const now = new Date();
     const todayStart = startOfDay(now);
 
@@ -284,6 +286,14 @@ export async function GET() {
           createdAt: o.createdAt,
         };
       })
+        .filter((o) => {
+          if (queueFilter === "overdue") return o.priorityLabel === "OVERDUE";
+          if (queueFilter === "urgent") return o.priorityLabel === "URGENT";
+          if (queueFilter === "exceptions") return o.currentStage === "DELIVERY_EXCEPTION";
+          if (queueFilter === "blocked") return o.blockedRawMaterialQty > 0 || (o.blocker && o.blocker !== "None");
+          if (queueFilter === "awaiting_pickup") return o.currentStage === "DISPATCH";
+          return true;
+        })
         .sort(compareOrdersByPriority)
         .slice(0, 12),
       stockTrends: daysTrend,

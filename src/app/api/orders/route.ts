@@ -202,46 +202,81 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     const {
+      orderCode: customOrderCode,
+      displayOrderCode: customDisplayCode,
       skuId,
       skuCode,
       quantity,
+      lines: rawLines,
       channel,
       destinationCountry,
       city,
+      state,
+      isCod,
+      totalAmount: customTotalAmount,
       rawMaterialDecision,
       remark,
       daysUntilDeadline,
+      fulfillmentDeadline: customDeadline,
     } = body;
 
-    const qty = parseInt(quantity || "1", 10);
-    if (!qty || qty <= 0) {
-      return NextResponse.json({ error: "Quantity must be greater than zero" }, { status: 400 });
+    // Build normalized lines array (supports both multi-line `lines` and legacy single `skuId`/`quantity`)
+    const lineInputs: { skuId?: string; skuCode?: string; quantity: number; unitPrice?: number }[] =
+      Array.isArray(rawLines) && rawLines.length > 0
+        ? rawLines.map((l: any) => ({
+            skuId: l.skuId,
+            skuCode: l.skuCode,
+            quantity: parseInt(l.quantity || "1", 10),
+            unitPrice: l.unitPrice !== undefined ? Number(l.unitPrice) : undefined,
+          }))
+        : [{ skuId, skuCode, quantity: parseInt(quantity || "1", 10) }];
+
+    if (lineInputs.length === 0 || lineInputs.some((l) => !l.quantity || l.quantity <= 0)) {
+      return NextResponse.json({ error: "All order lines must have quantity greater than zero" }, { status: 400 });
     }
 
-    // Find SKU
-    let targetSku = null;
-    if (skuId) {
-      targetSku = await prisma.sKU.findUnique({ where: { id: skuId } });
-    } else if (skuCode) {
-      targetSku = await prisma.sKU.findUnique({ where: { code: skuCode.trim().toUpperCase() } });
-    } else {
-      targetSku = await prisma.sKU.findFirst({ where: { isActive: true } });
-    }
-
-    if (!targetSku) {
-      return NextResponse.json({ error: "Product SKU not found" }, { status: 404 });
+    const resolvedLines: { sku: any; quantity: number; unitPrice: number }[] = [];
+    for (const item of lineInputs) {
+      let targetSku = null;
+      if (item.skuId) {
+        targetSku = await prisma.sKU.findUnique({ where: { id: item.skuId } });
+      } else if (item.skuCode) {
+        targetSku = await prisma.sKU.findUnique({ where: { code: item.skuCode.trim().toUpperCase() } });
+      } else if (lineInputs.length === 1) {
+        targetSku = await prisma.sKU.findFirst({ where: { isActive: true } });
+      }
+      if (!targetSku) {
+        return NextResponse.json({ error: `Product SKU not found${item.skuCode ? `: ${item.skuCode}` : ""}` }, { status: 404 });
+      }
+      const uPrice =
+        item.unitPrice !== undefined && Number.isFinite(item.unitPrice) && item.unitPrice >= 0
+          ? item.unitPrice
+          : Number(targetSku.unitPrice || 45000);
+      resolvedLines.push({ sku: targetSku, quantity: item.quantity, unitPrice: uPrice });
     }
 
     const country = (destinationCountry || "IN").toUpperCase();
     const isExport = country !== "IN";
     const deadlineDays = parseInt(daysUntilDeadline || "4", 10);
-    const fulfillmentDeadline = new Date(Date.now() + deadlineDays * 24 * 3600 * 1000);
+    const fulfillmentDeadline = customDeadline
+      ? new Date(customDeadline)
+      : new Date(Date.now() + deadlineDays * 24 * 3600 * 1000);
 
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const orderCode = `KL-${Date.now().toString().slice(-4)}${randomSuffix}`;
-    const displayCode = `${(channel || "WEB").slice(0, 3).toUpperCase()}-${Date.now().toString().slice(-6)}`;
-    const unitPrice = Number(targetSku.unitPrice || 45000);
-    const totalAmount = unitPrice * qty;
+    const orderCode = customOrderCode?.trim() || `KL-${Date.now().toString().slice(-4)}${randomSuffix}`;
+    const displayCode =
+      customDisplayCode?.trim() || `${(channel || "WEB").slice(0, 3).toUpperCase()}-${Date.now().toString().slice(-6)}`;
+
+    const existingOrder = await prisma.order.findUnique({ where: { uniwareOrderCode: orderCode } });
+    if (existingOrder) {
+      return NextResponse.json({ error: `Order code "${orderCode}" already exists` }, { status: 409 });
+    }
+
+    const computedTotal = resolvedLines.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
+    const totalAmount =
+      customTotalAmount !== undefined && Number.isFinite(Number(customTotalAmount))
+        ? Number(customTotalAmount)
+        : computedTotal;
 
     if (rawMaterialDecision === "UNAVAILABLE" && (!remark || !remark.trim())) {
       return NextResponse.json(
@@ -261,25 +296,29 @@ export async function POST(req: NextRequest) {
           internalStage: "RAW_MATERIAL",
           packagingType: isExport ? "EXPORT" : "DOMESTIC",
           destinationCountry: country,
-          shippingAddressCity: city || (country === "IN" ? "Mumbai" : "New York"),
-          shippingAddressState: country === "IN" ? "Maharashtra" : "NY",
+          shippingAddressCity: city?.trim() || (country === "IN" ? "Mumbai" : "New York"),
+          shippingAddressState: state?.trim() || (country === "IN" ? "Maharashtra" : "NY"),
           currency: country === "IN" ? "INR" : "USD",
           totalAmount,
+          isCod: Boolean(isCod),
+          displayOrderDateTime: new Date(),
           fulfillmentDeadline,
           rawMaterialDecision: rawMaterialDecision || undefined,
           staffRemark: remark?.trim() || undefined,
         },
       });
 
-      await tx.orderLine.create({
-        data: {
-          orderId: newOrder.id,
-          skuId: targetSku.id,
-          quantity: qty,
-          unitPrice,
-          status: "CREATED",
-        },
-      });
+      for (const line of resolvedLines) {
+        await tx.orderLine.create({
+          data: {
+            orderId: newOrder.id,
+            skuId: line.sku.id,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+            status: "CREATED",
+          },
+        });
+      }
 
       return newOrder;
     });

@@ -657,6 +657,20 @@ export class UniwareSyncService {
       },
     });
 
+    // Aggregate rawItems by SKU code because Uniware saleOrderItems can return discrete
+    // fulfillment units (e.g. 2 separate entries of qty 1 for the same SKU).
+    const aggregatedItems = new Map<
+      string,
+      {
+        itemSkuCode: string;
+        itemName: string;
+        qty: number;
+        unitPrice: number;
+        uniwareItemCodes: string[];
+        itemStatus: string;
+      }
+    >();
+
     for (const item of rawItems) {
       const itemSkuCode = String(
         item.itemSku ??
@@ -697,6 +711,39 @@ export class UniwareSyncService {
         ? unitPriceValue
         : 0;
 
+      const uniwareItemCode = String(
+        item.code ||
+          item.orderItemCode ||
+          `${uniwareOrderCode}-${itemSkuCode}`,
+      ).trim();
+
+      const itemStatus = String(item.itemStatus || uniwareStatus);
+
+      const existing = aggregatedItems.get(itemSkuCode);
+      if (existing) {
+        existing.qty += qty;
+        if (unitPrice > 0 && existing.unitPrice === 0) {
+          existing.unitPrice = unitPrice;
+        }
+        if (uniwareItemCode && !existing.uniwareItemCodes.includes(uniwareItemCode)) {
+          existing.uniwareItemCodes.push(uniwareItemCode);
+        }
+      } else {
+        aggregatedItems.set(itemSkuCode, {
+          itemSkuCode,
+          itemName,
+          qty,
+          unitPrice,
+          uniwareItemCodes: uniwareItemCode ? [uniwareItemCode] : [],
+          itemStatus,
+        });
+      }
+    }
+
+    for (const agg of Array.from(aggregatedItems.values())) {
+      const { itemSkuCode, itemName, qty, unitPrice, uniwareItemCodes, itemStatus } = agg;
+      const uniwareItemCode = uniwareItemCodes.join(", ") || `${uniwareOrderCode}-${itemSkuCode}`;
+
       let sku = await prisma.sKU.findUnique({
         where: { code: itemSkuCode },
       });
@@ -717,12 +764,6 @@ export class UniwareSyncService {
         });
       }
 
-      const uniwareItemCode = String(
-        item.code ||
-          item.orderItemCode ||
-          `${uniwareOrderCode}-${itemSkuCode}`,
-      ).trim();
-
       const existingLine = await prisma.orderLine.findFirst({
         where: {
           orderId: order.id,
@@ -740,9 +781,7 @@ export class UniwareSyncService {
             uniwareItemCode,
             quantity: qty,
             unitPrice,
-            status: String(
-              item.itemStatus || uniwareStatus,
-            ),
+            status: itemStatus,
           },
         });
       } else {
@@ -753,9 +792,7 @@ export class UniwareSyncService {
             uniwareItemCode,
             quantity: qty,
             unitPrice,
-            status: String(
-              item.itemStatus || uniwareStatus,
-            ),
+            status: itemStatus,
             allocatedPackedQty: 0,
             packedCompletedQty: 0,
             dispatchReadyQty: 0,

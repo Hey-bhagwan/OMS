@@ -17,6 +17,7 @@ import {
 import { formatShortDate, formatDate } from "@/lib/utils";
 import { getPriorityColorClasses } from "@/components/ui/PriorityOrderCode";
 import { invalidateCache } from "@/lib/useCachedFetch";
+import { EditOrderModal } from "@/components/EditOrderModal";
 
 export interface OrderInspectDrawerProps {
   orderId: string | null;
@@ -73,6 +74,7 @@ export const OrderInspectDrawer: React.FC<OrderInspectDrawerProps> = ({
   const [transitioningStage, setTransitioningStage] = React.useState<string | null>(null);
   const [isReallocating, setIsReallocating] = React.useState(false);
   const [transitionMsg, setTransitionMsg] = React.useState<string | null>(null);
+  const [showEditModal, setShowEditModal] = React.useState(false);
 
   // Manual raw-material decision state
   const [rmDecisionMode, setRmDecisionMode] = React.useState<"AVAILABLE" | "UNAVAILABLE" | "PENDING_ASSESSMENT" | null>(null);
@@ -597,13 +599,25 @@ export const OrderInspectDrawer: React.FC<OrderInspectDrawerProps> = ({
               <h3 className="text-base font-bold text-stone-900">Order Inspection</h3>
             )}
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-md text-stone-400 hover:text-stone-700 hover:bg-stone-200/60 transition"
-            title="Close Drawer (Esc)"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center space-x-1.5">
+            {order && (
+              <button
+                onClick={() => setShowEditModal(true)}
+                className="flex items-center space-x-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-stone-700 bg-white border border-stone-200 hover:bg-stone-100 transition"
+                title="Edit Order"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Edit</span>
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-md text-stone-400 hover:text-stone-700 hover:bg-stone-200/60 transition"
+              title="Close Drawer (Esc)"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Transition Feedback message */}
@@ -1307,6 +1321,22 @@ export const OrderInspectDrawer: React.FC<OrderInspectDrawerProps> = ({
           </form>
         </div>
       )}
+
+      <EditOrderModal
+        isOpen={showEditModal}
+        order={order}
+        onClose={() => setShowEditModal(false)}
+        onSuccess={(updatedOrder) => {
+          updateOrderData((prev) => ({
+            ...prev,
+            ...updatedOrder,
+          }));
+          invalidateCache("/api/orders");
+          if (onRefresh) onRefresh();
+          setTransitionMsg("Order updated successfully.");
+          setTimeout(() => setTransitionMsg(null), 5000);
+        }}
+      />
     </div>
   );
 };
