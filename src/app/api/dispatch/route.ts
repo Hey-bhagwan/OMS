@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const { orderId, courierName, awbWaybill, provider, remark } = await req.json();
+    const { orderId, courierName, awbWaybill, provider, remark, force } = await req.json();
 
     if (!orderId || !awbWaybill || !awbWaybill.trim()) {
       return NextResponse.json({ error: "orderId and awbWaybill are required" }, { status: 400 });
@@ -102,16 +102,56 @@ export async function POST(req: NextRequest) {
     const shipmentProvider = provider === "SHIPROCKET_CARGO" ? "SHIPROCKET_CARGO" : "SHIPROCKET";
     const courier = courierName || (shipmentProvider === "SHIPROCKET_CARGO" ? "Shiprocket Cargo" : "Blue Dart");
 
-    // Check if a shipment already exists for this AWB (e.g. created by an early webhook).
-    // If the webhook already advanced the status beyond PICKED_UP, preserve that status
-    // rather than regressing it back to PICKED_UP on a late handover entry.
-    const existingShipment = await prisma.shipment.findUnique({
-      where: {
-        provider_awbWaybill: {
-          provider: shipmentProvider,
-          awbWaybill: awbWaybill.trim(),
+    const trimmedAwb = awbWaybill.trim();
+
+    if (!force) {
+      const duplicateShipment = await prisma.shipment.findFirst({
+        where: {
+          awbWaybill: trimmedAwb,
+          orderId: { not: null },
+          NOT: { orderId: order.id },
         },
+        include: {
+          order: {
+            select: {
+              id: true,
+              displayOrderCode: true,
+              uniwareOrderCode: true,
+              shippingAddressCity: true,
+              shippingAddressState: true,
+            },
+          },
+        },
+      });
+
+      if (duplicateShipment?.order) {
+        const ord = duplicateShipment.order;
+        const orderCode = ord.displayOrderCode || ord.uniwareOrderCode;
+        const location =
+          [ord.shippingAddressCity, ord.shippingAddressState]
+            .filter(Boolean)
+            .join(", ") || "Unknown location";
+
+        return NextResponse.json(
+          {
+            code: "DUPLICATE_AWB",
+            error: `AWB ${trimmedAwb} is already registered with Order #${orderCode} (${location}). Do you want to continue?`,
+            existingOrder: { id: ord.id, orderCode, location },
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    // Check if a shipment already exists for THIS order or as an unmatched webhook shipment.
+    // Multiple orders can share the same AWB, so we must not overwrite another order's shipment.
+    const existingShipment = await prisma.shipment.findFirst({
+      where: {
+        provider: shipmentProvider,
+        awbWaybill: trimmedAwb,
+        OR: [{ orderId: order.id }, { orderId: null }],
       },
+      orderBy: { orderId: "desc" },
     });
 
     const HANDOVER_STATUS = "PICKED_UP";
@@ -121,38 +161,35 @@ export async function POST(req: NextRequest) {
         ? existingShipment.normalizedStatus // Keep the more advanced status from the webhook
         : HANDOVER_STATUS;
 
-    // Upsert shipment record
-    const shipment = await prisma.shipment.upsert({
-      where: {
-        provider_awbWaybill: {
-          provider: shipmentProvider,
-          awbWaybill: awbWaybill.trim(),
-        },
-      },
-      update: {
-        orderId: order.id,
-        uniwareOrderCode: order.uniwareOrderCode,
-        courierName: courier,
-        normalizedStatus: statusToSet,
-        isUnmatched: false,
-        matchConfidence: "HANDOVER_MATCH",
-        dispatchedAt: existingShipment?.dispatchedAt ?? new Date(),
-        currentScanActivity:
-          statusToSet === HANDOVER_STATUS
-            ? "Handed over to carrier at warehouse dispatch dock"
-            : existingShipment?.currentScanActivity ?? "Handed over to carrier at warehouse dispatch dock",
-      },
-      create: {
-        provider: shipmentProvider,
-        awbWaybill: awbWaybill.trim(),
-        orderId: order.id,
-        uniwareOrderCode: order.uniwareOrderCode,
-        courierName: courier,
-        normalizedStatus: HANDOVER_STATUS,
-        dispatchedAt: new Date(),
-        currentScanActivity: "Handed over to carrier at warehouse dispatch dock",
-      },
-    });
+    const shipment = existingShipment
+      ? await prisma.shipment.update({
+          where: { id: existingShipment.id },
+          data: {
+            orderId: order.id,
+            uniwareOrderCode: order.uniwareOrderCode,
+            courierName: courier,
+            normalizedStatus: statusToSet,
+            isUnmatched: false,
+            matchConfidence: "HANDOVER_MATCH",
+            dispatchedAt: existingShipment.dispatchedAt ?? new Date(),
+            currentScanActivity:
+              statusToSet === HANDOVER_STATUS
+                ? "Handed over to carrier at warehouse dispatch dock"
+                : existingShipment.currentScanActivity ?? "Handed over to carrier at warehouse dispatch dock",
+          },
+        })
+      : await prisma.shipment.create({
+          data: {
+            provider: shipmentProvider,
+            awbWaybill: trimmedAwb,
+            orderId: order.id,
+            uniwareOrderCode: order.uniwareOrderCode,
+            courierName: courier,
+            normalizedStatus: HANDOVER_STATUS,
+            dispatchedAt: new Date(),
+            currentScanActivity: "Handed over to carrier at warehouse dispatch dock",
+          },
+        });
 
     // Append ShipmentEvent
     await prisma.shipmentEvent.create({

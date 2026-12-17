@@ -468,7 +468,7 @@ model Shipment {
   events               ShipmentEvent[]
   remarks              OrderRemark[]
 
-  @@unique([provider, awbWaybill])
+  @@index([provider, awbWaybill])
   @@index([orderId])
   @@index([awbWaybill])
   @@index([normalizedStatus])

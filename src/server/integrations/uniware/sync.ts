@@ -894,39 +894,48 @@ export class UniwareSyncService {
               },
             });
           } else {
-            await prisma.shipment.upsert({
+            const existingUniwareShipment = await prisma.shipment.findFirst({
               where: {
-                provider_awbWaybill: {
-                  provider: "UNIWARE",
-                  awbWaybill: awb,
-                },
-              },
-              update: {
-                orderId: order.id,
-                uniwareOrderCode: order.uniwareOrderCode,
-                courierName,
-                normalizedStatus,
-                providerStatus: pkgStatus,
-                dispatchedAt: dispatchedAt || undefined,
-                deliveredAt: deliveredAt || undefined,
-                currentScanActivity: `Package status: ${pkgStatus}`,
-                currentScanLocation: scanLocation,
-              },
-              create: {
-                orderId: order.id,
-                uniwareOrderCode: order.uniwareOrderCode,
                 provider: "UNIWARE",
                 awbWaybill: awb,
-                courierName,
-                normalizedStatus,
-                providerStatus: pkgStatus,
-                dispatchedAt,
-                deliveredAt,
-                currentScanActivity: `Package status: ${pkgStatus}`,
-                currentScanLocation: scanLocation,
-                matchConfidence: isRealTracking ? "EXACT_AWB" : "FALLBACK_PACKAGE_CODE",
+                OR: [{ orderId: order.id }, { orderId: null }],
               },
+              orderBy: { orderId: "desc" },
             });
+
+            if (existingUniwareShipment) {
+              await prisma.shipment.update({
+                where: { id: existingUniwareShipment.id },
+                data: {
+                  orderId: order.id,
+                  uniwareOrderCode: order.uniwareOrderCode,
+                  courierName,
+                  normalizedStatus,
+                  providerStatus: pkgStatus,
+                  dispatchedAt: dispatchedAt || undefined,
+                  deliveredAt: deliveredAt || undefined,
+                  currentScanActivity: `Package status: ${pkgStatus}`,
+                  currentScanLocation: scanLocation,
+                },
+              });
+            } else {
+              await prisma.shipment.create({
+                data: {
+                  orderId: order.id,
+                  uniwareOrderCode: order.uniwareOrderCode,
+                  provider: "UNIWARE",
+                  awbWaybill: awb,
+                  courierName,
+                  normalizedStatus,
+                  providerStatus: pkgStatus,
+                  dispatchedAt,
+                  deliveredAt,
+                  currentScanActivity: `Package status: ${pkgStatus}`,
+                  currentScanLocation: scanLocation,
+                  matchConfidence: isRealTracking ? "EXACT_AWB" : "FALLBACK_PACKAGE_CODE",
+                },
+              });
+            }
           }
         }
       }

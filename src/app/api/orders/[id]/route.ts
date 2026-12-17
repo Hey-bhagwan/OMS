@@ -82,7 +82,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const user = await getSessionUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const { awbWaybill, courierName, remark } = await req.json();
+    const { awbWaybill, courierName, remark, force } = await req.json();
 
     const order = await prisma.order.findUnique({
       where: { id: params.id },
@@ -98,6 +98,45 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
     if (!trimmedAwb) {
       return NextResponse.json({ error: "AWB number is required" }, { status: 400 });
+    }
+
+    if (!force) {
+      const duplicateShipment = await prisma.shipment.findFirst({
+        where: {
+          awbWaybill: trimmedAwb,
+          orderId: { not: null },
+          NOT: { orderId: order.id },
+        },
+        include: {
+          order: {
+            select: {
+              id: true,
+              displayOrderCode: true,
+              uniwareOrderCode: true,
+              shippingAddressCity: true,
+              shippingAddressState: true,
+            },
+          },
+        },
+      });
+
+      if (duplicateShipment?.order) {
+        const ord = duplicateShipment.order;
+        const orderCode = ord.displayOrderCode || ord.uniwareOrderCode;
+        const location =
+          [ord.shippingAddressCity, ord.shippingAddressState]
+            .filter(Boolean)
+            .join(", ") || "Unknown location";
+
+        return NextResponse.json(
+          {
+            code: "DUPLICATE_AWB",
+            error: `AWB ${trimmedAwb} is already registered with Order #${orderCode} (${location}). Do you want to continue?`,
+            existingOrder: { id: ord.id, orderCode, location },
+          },
+          { status: 409 }
+        );
+      }
     }
 
     const existingShipment = order.shipments?.[0];

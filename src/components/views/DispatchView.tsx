@@ -109,34 +109,48 @@ export const DispatchView: React.FC<{ searchFilter?: string; onNavigateToOrder?:
     },
   });
 
+  const submitDispatch = async (finalCourier: string, force = false) => {
+    if (!selectedOrder) return;
+    const res = await fetch("/api/dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orderId: selectedOrder.id,
+        courierName: finalCourier,
+        awbWaybill: awbWaybill.trim(),
+        provider: "SHIPROCKET",
+        remark: dispatchRemark || undefined,
+        force,
+      }),
+    });
+    const data = await res.json();
+    if (res.status === 409 && data.code === "DUPLICATE_AWB") {
+      if (window.confirm(data.error)) {
+        await submitDispatch(finalCourier, true);
+      } else {
+        setFeedback("Dispatch cancelled.");
+      }
+      return;
+    }
+    if (data.success) {
+      setFeedback(`Dispatch confirmed: Order ${selectedOrder.orderCode} handed over to ${finalCourier}`);
+      setSelectedOrder(null);
+      setAwbWaybill("");
+      setCustomCourierName("");
+      setDispatchRemark("");
+      fetchOrders();
+    } else {
+      setFeedback(data.error || "Failed to record dispatch");
+    }
+  };
+
   const handleRecordDispatch = async (e: React.FormEvent) => {
     e.preventDefault();
     const finalCourier = courierName === "OTHER" ? customCourierName.trim() : courierName;
     if (!selectedOrder || !awbWaybill || !finalCourier) return;
     setSubmitting(true);
     try {
-      const res = await fetch("/api/dispatch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderId: selectedOrder.id,
-          courierName: finalCourier,
-          awbWaybill: awbWaybill.trim(),
-          provider: "SHIPROCKET",
-          remark: dispatchRemark || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setFeedback(`Dispatch confirmed: Order ${selectedOrder.orderCode} handed over to ${finalCourier}`);
-        setSelectedOrder(null);
-        setAwbWaybill("");
-        setCustomCourierName("");
-        setDispatchRemark("");
-        fetchOrders();
-      } else {
-        setFeedback(data.error || "Failed to record dispatch");
-      }
+      await submitDispatch(finalCourier, false);
     } catch {
       setFeedback("Request failed");
     } finally {

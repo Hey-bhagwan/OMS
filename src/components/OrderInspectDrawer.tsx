@@ -159,16 +159,29 @@ export const OrderInspectDrawer: React.FC<OrderInspectDrawerProps> = ({
 
     setSavingAwb(true);
     try {
-      const res = await fetch(`/api/orders/${order.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          awbWaybill: awbInput.trim(),
-          courierName: finalCourier,
-          remark: awbRemarkInput.trim() || undefined,
-        }),
-      });
-      const data = await res.json();
+      const sendAwbUpdate = async (force = false): Promise<Response & { _data?: any }> => {
+        const r = await fetch(`/api/orders/${order.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            awbWaybill: awbInput.trim(),
+            courierName: finalCourier,
+            remark: awbRemarkInput.trim() || undefined,
+            force,
+          }),
+        });
+        const d = await r.json();
+        if (r.status === 409 && d.code === "DUPLICATE_AWB") {
+          if (window.confirm(d.error)) {
+            return sendAwbUpdate(true);
+          }
+          return Object.assign(r, { _data: { success: false, error: "AWB update cancelled." } });
+        }
+        return Object.assign(r, { _data: d });
+      };
+
+      const res = await sendAwbUpdate(false);
+      const data = res._data;
       if (data.success) {
         setTransitionMsg(`AWB successfully updated: ${awbInput.trim()} (${finalCourier})`);
         setIsEditingAwb(false);
@@ -338,18 +351,31 @@ export const OrderInspectDrawer: React.FC<OrderInspectDrawerProps> = ({
 
     setHandoverSubmitting(true);
     try {
-      const res = await fetch("/api/dispatch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderId: order.id,
-          courierName: finalCourier,
-          awbWaybill: handoverAwb.trim(),
-          provider: "SHIPROCKET",
-          remark: handoverRemark.trim() || undefined,
-        }),
-      });
-      const data = await res.json();
+      const sendHandover = async (force = false): Promise<Response & { _data?: any }> => {
+        const r = await fetch("/api/dispatch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            orderId: order.id,
+            courierName: finalCourier,
+            awbWaybill: handoverAwb.trim(),
+            provider: "SHIPROCKET",
+            remark: handoverRemark.trim() || undefined,
+            force,
+          }),
+        });
+        const d = await r.json();
+        if (r.status === 409 && d.code === "DUPLICATE_AWB") {
+          if (window.confirm(d.error)) {
+            return sendHandover(true);
+          }
+          return Object.assign(r, { _data: { success: false, error: "Handover cancelled." } });
+        }
+        return Object.assign(r, { _data: d });
+      };
+
+      const res = await sendHandover(false);
+      const data = res._data;
       if (data.success) {
         setTransitionMsg(`Handover recorded with ${finalCourier} (AWB: ${handoverAwb.trim()})`);
         setShowHandoverModal(false);
@@ -593,6 +619,9 @@ export const OrderInspectDrawer: React.FC<OrderInspectDrawerProps> = ({
                 </div>
                 <span className="text-xs text-stone-500 block mt-0.5">
                   {order.displayOrderCode} • {order.channel}
+                  {(order.shippingAddressCity || order.shippingAddressState) && (
+                    <> • {[order.shippingAddressCity, order.shippingAddressState].filter(Boolean).join(", ")}</>
+                  )}
                 </span>
               </>
             ) : (

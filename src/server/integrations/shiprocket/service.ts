@@ -72,12 +72,10 @@ export class ShipmentService {
     }
 
     // 2. Try to find existing shipment or matching Order
-    let shipment = await prisma.shipment.findUnique({
+    let shipment = await prisma.shipment.findFirst({
       where: {
-        provider_awbWaybill: {
-          provider: parsed.provider,
-          awbWaybill: parsed.awbWaybill,
-        },
+        provider: parsed.provider,
+        awbWaybill: parsed.awbWaybill,
       },
     });
 
@@ -196,43 +194,50 @@ export class ShipmentService {
               provider: parsed.provider,
             });
 
-            await prisma.shipment.upsert({
+            const existingMismatch = await prisma.shipment.findFirst({
               where: {
-                provider_awbWaybill: {
-                  provider: parsed.provider,
-                  awbWaybill: parsed.awbWaybill,
-                },
-              },
-              update: {
-                providerShipmentId: parsed.providerShipmentId || undefined,
-                courierName: parsed.courierName,
-                normalizedStatus: parsed.normalizedStatus,
-                providerStatus: parsed.providerStatus,
-                currentScanLocation: parsed.scanLocation ?? undefined,
-                currentScanActivity: parsed.activityDescription ?? undefined,
-                etdDate: parsed.estimatedDeliveryDate || undefined,
-                isUnmatched: true,
-                isAwbMismatch: true,
-                mismatchDetails: conflictDetails,
-                matchConfidence: "AWB_MISMATCH",
-              },
-              create: {
                 provider: parsed.provider,
                 awbWaybill: parsed.awbWaybill,
-                providerShipmentId: parsed.providerShipmentId,
-                providerOrderId: parsed.providerOrderId,
-                courierName: parsed.courierName,
-                normalizedStatus: parsed.normalizedStatus,
-                providerStatus: parsed.providerStatus,
-                currentScanLocation: parsed.scanLocation,
-                currentScanActivity: parsed.activityDescription,
-                etdDate: parsed.estimatedDeliveryDate,
-                isUnmatched: true,
-                isAwbMismatch: true,
-                mismatchDetails: conflictDetails,
-                matchConfidence: "AWB_MISMATCH",
               },
             });
+
+            if (existingMismatch) {
+              await prisma.shipment.update({
+                where: { id: existingMismatch.id },
+                data: {
+                  providerShipmentId: parsed.providerShipmentId || undefined,
+                  courierName: parsed.courierName,
+                  normalizedStatus: parsed.normalizedStatus,
+                  providerStatus: parsed.providerStatus,
+                  currentScanLocation: parsed.scanLocation ?? undefined,
+                  currentScanActivity: parsed.activityDescription ?? undefined,
+                  etdDate: parsed.estimatedDeliveryDate || undefined,
+                  isUnmatched: true,
+                  isAwbMismatch: true,
+                  mismatchDetails: conflictDetails,
+                  matchConfidence: "AWB_MISMATCH",
+                },
+              });
+            } else {
+              await prisma.shipment.create({
+                data: {
+                  provider: parsed.provider,
+                  awbWaybill: parsed.awbWaybill,
+                  providerShipmentId: parsed.providerShipmentId,
+                  providerOrderId: parsed.providerOrderId,
+                  courierName: parsed.courierName,
+                  normalizedStatus: parsed.normalizedStatus,
+                  providerStatus: parsed.providerStatus,
+                  currentScanLocation: parsed.scanLocation,
+                  currentScanActivity: parsed.activityDescription,
+                  etdDate: parsed.estimatedDeliveryDate,
+                  isUnmatched: true,
+                  isAwbMismatch: true,
+                  mismatchDetails: conflictDetails,
+                  matchConfidence: "AWB_MISMATCH",
+                },
+              });
+            }
 
             return {
               mismatch: true,
@@ -301,46 +306,39 @@ export class ShipmentService {
       ? parsed.normalizedStatus
       : shipment!.normalizedStatus;
 
-    shipment = await prisma.shipment.upsert({
-      where: {
-        provider_awbWaybill: {
+    const shipmentData = {
+      orderId: matchedOrderId || undefined,
+      providerShipmentId: parsed.providerShipmentId || undefined,
+      courierName: parsed.courierName,
+      normalizedStatus: currentStatus,
+      providerStatus: parsed.providerStatus,
+      // Always write scan activity/location when status is being updated, to avoid stale display
+      currentScanLocation: shouldUpdateStatus ? (parsed.scanLocation ?? undefined) : undefined,
+      currentScanActivity: shouldUpdateStatus ? (parsed.activityDescription ?? undefined) : undefined,
+      etdDate: parsed.estimatedDeliveryDate || undefined,
+      dispatchedAt: parsed.normalizedStatus === "PICKED_UP" || parsed.normalizedStatus === "IN_TRANSIT" ? new Date() : undefined,
+      deliveredAt: parsed.normalizedStatus === "DELIVERED" ? new Date() : undefined,
+      isUnmatched,
+      matchConfidence,
+    };
+
+    if (shipment) {
+      shipment = await prisma.shipment.update({
+        where: { id: shipment.id },
+        data: shipmentData,
+      });
+    } else {
+      shipment = await prisma.shipment.create({
+        data: {
+          ...shipmentData,
           provider: parsed.provider,
           awbWaybill: parsed.awbWaybill,
+          providerOrderId: parsed.providerOrderId,
+          currentScanLocation: parsed.scanLocation,
+          currentScanActivity: parsed.activityDescription,
         },
-      },
-      update: {
-        orderId: matchedOrderId || undefined,
-        providerShipmentId: parsed.providerShipmentId || undefined,
-        courierName: parsed.courierName,
-        normalizedStatus: currentStatus,
-        providerStatus: parsed.providerStatus,
-        // Always write scan activity/location when status is being updated, to avoid stale display
-        currentScanLocation: shouldUpdateStatus ? (parsed.scanLocation ?? undefined) : undefined,
-        currentScanActivity: shouldUpdateStatus ? (parsed.activityDescription ?? undefined) : undefined,
-        etdDate: parsed.estimatedDeliveryDate || undefined,
-        dispatchedAt: parsed.normalizedStatus === "PICKED_UP" || parsed.normalizedStatus === "IN_TRANSIT" ? new Date() : undefined,
-        deliveredAt: parsed.normalizedStatus === "DELIVERED" ? new Date() : undefined,
-        isUnmatched,
-        matchConfidence,
-      },
-      create: {
-        provider: parsed.provider,
-        awbWaybill: parsed.awbWaybill,
-        orderId: matchedOrderId || undefined,
-        providerShipmentId: parsed.providerShipmentId,
-        providerOrderId: parsed.providerOrderId,
-        courierName: parsed.courierName,
-        normalizedStatus: currentStatus,
-        providerStatus: parsed.providerStatus,
-        currentScanLocation: parsed.scanLocation,
-        currentScanActivity: parsed.activityDescription,
-        etdDate: parsed.estimatedDeliveryDate,
-        dispatchedAt: parsed.normalizedStatus === "PICKED_UP" || parsed.normalizedStatus === "IN_TRANSIT" ? new Date() : undefined,
-        deliveredAt: parsed.normalizedStatus === "DELIVERED" ? new Date() : undefined,
-        isUnmatched,
-        matchConfidence,
-      },
-    });
+      });
+    }
 
     // 4. Record ShipmentEvent for append-only tracking history
     await prisma.shipmentEvent.create({

@@ -472,23 +472,26 @@ async function main() {
 
     if (o.internalStage === "DISPATCH" || o.internalStage === "DELIVERY" || o.internalStage === "DELIVERY_EXCEPTION") {
       const awb = `SR${order.uniwareOrderCode}9981`;
-      const shipment = await prisma.shipment.upsert({
-        where: { provider_awbWaybill: { provider: "SHIPROCKET", awbWaybill: awb } },
-        update: {},
-        create: {
-          orderId: order.id,
-          uniwareOrderCode: order.uniwareOrderCode,
-          provider: "SHIPROCKET",
-          providerShipmentId: `SHP-${order.uniwareOrderCode}`,
-          awbWaybill: awb,
-          courierName: "Blue Dart Express",
-          normalizedStatus: o.internalStage === "DELIVERY_EXCEPTION" ? "DELIVERY_EXCEPTION" : o.internalStage === "DELIVERY" ? "OUT_FOR_DELIVERY" : "READY_FOR_PICKUP",
-          currentScanLocation: o.shippingAddressCity,
-          currentScanActivity: o.internalStage === "DELIVERY_EXCEPTION" ? "Consignee premises locked / not available" : o.internalStage === "DELIVERY" ? "Out for delivery with courier boy" : "Manifest generated, awaiting courier pickup",
-          etdDate: futureDays(1),
-          dispatchedAt: pastDays(1),
-        },
+      let shipment = await prisma.shipment.findFirst({
+        where: { provider: "SHIPROCKET", awbWaybill: awb, orderId: order.id },
       });
+      if (!shipment) {
+        shipment = await prisma.shipment.create({
+          data: {
+            orderId: order.id,
+            uniwareOrderCode: order.uniwareOrderCode,
+            provider: "SHIPROCKET",
+            providerShipmentId: `SHP-${order.uniwareOrderCode}`,
+            awbWaybill: awb,
+            courierName: "Blue Dart Express",
+            normalizedStatus: o.internalStage === "DELIVERY_EXCEPTION" ? "DELIVERY_EXCEPTION" : o.internalStage === "DELIVERY" ? "OUT_FOR_DELIVERY" : "READY_FOR_PICKUP",
+            currentScanLocation: o.shippingAddressCity,
+            currentScanActivity: o.internalStage === "DELIVERY_EXCEPTION" ? "Consignee premises locked / not available" : o.internalStage === "DELIVERY" ? "Out for delivery with courier boy" : "Manifest generated, awaiting courier pickup",
+            etdDate: futureDays(1),
+            dispatchedAt: pastDays(1),
+          },
+        });
+      }
 
       // Add a scan event
       await prisma.shipmentEvent.create({
