@@ -1,4 +1,4 @@
-import { prisma } from "../../db/prisma";
+﻿import { prisma } from "../../db/prisma";
 import { parseShipmentWebhookPayload, shouldUpdateShipmentStatus } from "./parser";
 import { NormalizedShipmentEvent } from "./types";
 import { uniwareSyncService } from "../uniware/sync";
@@ -327,6 +327,25 @@ export class ShipmentService {
         where: { id: shipment.id },
         data: shipmentData,
       });
+
+      // Also sync any other shipments sharing this same AWB across other orders
+      await prisma.shipment.updateMany({
+        where: {
+          awbWaybill: parsed.awbWaybill,
+          id: { not: shipment.id },
+        },
+        data: {
+          providerShipmentId: parsed.providerShipmentId || undefined,
+          courierName: parsed.courierName,
+          normalizedStatus: currentStatus,
+          providerStatus: parsed.providerStatus,
+          currentScanLocation: shouldUpdateStatus ? (parsed.scanLocation ?? undefined) : undefined,
+          currentScanActivity: shouldUpdateStatus ? (parsed.activityDescription ?? undefined) : undefined,
+          etdDate: parsed.estimatedDeliveryDate || undefined,
+          dispatchedAt: parsed.normalizedStatus === "PICKED_UP" || parsed.normalizedStatus === "IN_TRANSIT" ? new Date() : undefined,
+          deliveredAt: parsed.normalizedStatus === "DELIVERED" ? new Date() : undefined,
+        },
+      });
     } else {
       shipment = await prisma.shipment.create({
         data: {
@@ -360,19 +379,31 @@ export class ShipmentService {
     // 5. Transition order stage based on shipment status (if matched to an order).
     //
     //    Mapping:
-    //      SHIPMENT_CREATED / READY_FOR_PICKUP          → DISPATCH  (guard: only if order is pre-dispatch)
+    //      SHIPMENT_CREATED / READY_FOR_PICKUP          â†’ DISPATCH  (guard: only if order is pre-dispatch)
     //      PICKED_UP / IN_TRANSIT / OUT_FOR_DELIVERY
-    //        / UNDELIVERED                              → DELIVERY  (guard: only if order is pre-delivery)
-    //      DELIVERED                                    → DELIVERY  (existing behaviour, no guard needed)
-    //      DELIVERY_EXCEPTION                           → DELIVERY_EXCEPTION (existing behaviour)
-    //      RTO / RETURNED                               → RTO (existing behaviour)
+    //        / UNDELIVERED                              â†’ DELIVERY  (guard: only if order is pre-delivery)
+    //      DELIVERED                                    â†’ DELIVERY  (existing behaviour, no guard needed)
+    //      DELIVERY_EXCEPTION                           â†’ DELIVERY_EXCEPTION (existing behaviour)
+    //      RTO / RETURNED                               â†’ RTO (existing behaviour)
     //
     //    Orders already at or beyond the implied target stage are never regressed.
-    if (matchedOrderId) {
+    // Collect all orderIds linked to this AWB (supports multiple orders sharing one AWB)
+    const linkedShipments = await prisma.shipment.findMany({
+      where: {
+        awbWaybill: parsed.awbWaybill,
+        orderId: { not: null },
+      },
+      select: { orderId: true },
+    });
+    const allOrderIds = Array.from(
+      new Set([matchedOrderId, ...linkedShipments.map((s) => s.orderId)].filter(Boolean) as string[])
+    );
+
+    for (const targetOrderId of allOrderIds) {
       if (parsed.normalizedStatus === "DELIVERED") {
-        // Terminal positive state — mark order DELIVERED with priority 0.
+        // Terminal positive state â€” mark order DELIVERED with priority 0.
         await prisma.order.update({
-          where: { id: matchedOrderId },
+          where: { id: targetOrderId },
           data: {
             internalStage: "DELIVERED",
             priorityScore: 0,
@@ -384,7 +415,7 @@ export class ShipmentService {
 
         await prisma.orderStatusHistory.create({
           data: {
-            orderId: matchedOrderId,
+            orderId: targetOrderId,
             toStage: "DELIVERED",
             reason: `Shipment #${parsed.awbWaybill} delivered via ${parsed.courierName}`,
           },
@@ -393,10 +424,10 @@ export class ShipmentService {
         // Fix allocation breakdown so the order lines no longer show
         // "in-production" or "pending RM" quantities after delivery.
         // Without this, a subsequent allocateOrder call could regress the stage.
-        await this.cleanupOrderLinesOnShipmentAdvance(matchedOrderId);
+        await this.cleanupOrderLinesOnShipmentAdvance(targetOrderId);
       } else if (parsed.normalizedStatus === "DELIVERY_EXCEPTION") {
         const order = await prisma.order.findUnique({
-          where: { id: matchedOrderId },
+          where: { id: targetOrderId },
           select: { fulfillmentDeadline: true, createdAt: true },
         });
         const blocker = parsed.activityDescription || "Delivery exception reported by courier";
@@ -409,7 +440,7 @@ export class ShipmentService {
             })
           : null;
         await prisma.order.update({
-          where: { id: matchedOrderId },
+          where: { id: targetOrderId },
           data: {
             internalStage: "DELIVERY_EXCEPTION",
             blockerReason: blocker,
@@ -419,7 +450,7 @@ export class ShipmentService {
         });
       } else if (parsed.normalizedStatus === "RTO" || parsed.normalizedStatus === "RETURNED") {
         const order = await prisma.order.findUnique({
-          where: { id: matchedOrderId },
+          where: { id: targetOrderId },
           select: { fulfillmentDeadline: true, createdAt: true },
         });
         const blocker = "Package in Return to Origin workflow";
@@ -432,7 +463,7 @@ export class ShipmentService {
             })
           : null;
         await prisma.order.update({
-          where: { id: matchedOrderId },
+          where: { id: targetOrderId },
           data: {
             internalStage: "RTO",
             blockerReason: blocker,
@@ -444,10 +475,10 @@ export class ShipmentService {
         parsed.normalizedStatus === "SHIPMENT_CREATED" ||
         parsed.normalizedStatus === "READY_FOR_PICKUP"
       ) {
-        // Shipment created / scheduled for pickup → advance order to DISPATCH.
+        // Shipment created / scheduled for pickup â†’ advance order to DISPATCH.
         // Guard: only move forward if the order is still in a pre-dispatch stage.
         const order = await prisma.order.findUnique({
-          where: { id: matchedOrderId },
+          where: { id: targetOrderId },
           select: { internalStage: true, fulfillmentDeadline: true, createdAt: true },
         });
 
@@ -460,7 +491,7 @@ export class ShipmentService {
             createdAt: order.createdAt,
           });
           await prisma.order.update({
-            where: { id: matchedOrderId },
+            where: { id: targetOrderId },
             data: {
               internalStage: "DISPATCH",
               priorityScore: priority.score,
@@ -472,14 +503,14 @@ export class ShipmentService {
 
           await prisma.orderStatusHistory.create({
             data: {
-              orderId: matchedOrderId,
+              orderId: targetOrderId,
               toStage: "DISPATCH",
-              reason: `Webhook: ${parsed.normalizedStatus} — AWB ${parsed.awbWaybill} via ${parsed.courierName}`,
+              reason: `Webhook: ${parsed.normalizedStatus} â€” AWB ${parsed.awbWaybill} via ${parsed.courierName}`,
             },
           });
 
           // Fix allocation breakdown: clear raw-material quantities since the order has shipped.
-          await this.cleanupOrderLinesOnShipmentAdvance(matchedOrderId);
+          await this.cleanupOrderLinesOnShipmentAdvance(targetOrderId);
         }
       } else if (
         parsed.normalizedStatus === "PICKED_UP" ||
@@ -487,10 +518,10 @@ export class ShipmentService {
         parsed.normalizedStatus === "OUT_FOR_DELIVERY" ||
         parsed.normalizedStatus === "UNDELIVERED"
       ) {
-        // Shipment picked up or actively in motion → advance order to DELIVERY.
+        // Shipment picked up or actively in motion â†’ advance order to DELIVERY.
         // Guard: only move forward if the order has not yet reached DELIVERY or a terminal state.
         const order = await prisma.order.findUnique({
-          where: { id: matchedOrderId },
+          where: { id: targetOrderId },
           select: { internalStage: true, fulfillmentDeadline: true, createdAt: true },
         });
 
@@ -503,26 +534,26 @@ export class ShipmentService {
             createdAt: order.createdAt,
           });
           await prisma.order.update({
-            where: { id: matchedOrderId },
+            where: { id: targetOrderId },
             data: {
               internalStage: "DELIVERY",
               priorityScore: priority.score,
               priorityLabel: priority.label,
-              nextAction: `In transit via ${parsed.courierName} (AWB: ${parsed.awbWaybill}) — status: ${parsed.normalizedStatus}`,
+              nextAction: `In transit via ${parsed.courierName} (AWB: ${parsed.awbWaybill}) â€” status: ${parsed.normalizedStatus}`,
               blockerReason: null,
             },
           });
 
           await prisma.orderStatusHistory.create({
             data: {
-              orderId: matchedOrderId,
+              orderId: targetOrderId,
               toStage: "DELIVERY",
-              reason: `Webhook: ${parsed.normalizedStatus} — AWB ${parsed.awbWaybill} via ${parsed.courierName}`,
+              reason: `Webhook: ${parsed.normalizedStatus} â€” AWB ${parsed.awbWaybill} via ${parsed.courierName}`,
             },
           });
 
           // Fix allocation breakdown: clear raw-material quantities since the order has shipped.
-          await this.cleanupOrderLinesOnShipmentAdvance(matchedOrderId);
+          await this.cleanupOrderLinesOnShipmentAdvance(targetOrderId);
         }
       }
     }
@@ -631,7 +662,7 @@ export class ShipmentService {
             const nextStage = shipment.normalizedStatus === "DELIVERED" ? "DELIVERED" : "DELIVERY";
             const actionText = shipment.normalizedStatus === "DELIVERED"
               ? "Delivery confirmed by courier. Order fulfilled."
-              : `In transit via ${shipment.courierName} (AWB: ${shipment.awbWaybill}) — status: ${shipment.normalizedStatus}`;
+              : `In transit via ${shipment.courierName} (AWB: ${shipment.awbWaybill}) â€” status: ${shipment.normalizedStatus}`;
 
             await prisma.order.update({
               where: { id: matchedOrder.id },

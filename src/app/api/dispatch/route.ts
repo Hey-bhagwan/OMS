@@ -154,11 +154,28 @@ export async function POST(req: NextRequest) {
       orderBy: { orderId: "desc" },
     });
 
+    // Also check if another order already has a shipment with this AWB so we can inherit its live status
+    const sharedShipment = await prisma.shipment.findFirst({
+      where: {
+        awbWaybill: trimmedAwb,
+        orderId: { not: null },
+        NOT: { orderId: order.id },
+      },
+      orderBy: { updatedAt: "desc" },
+    });
+
     const HANDOVER_STATUS = "PICKED_UP";
+    const sourceShipment =
+      sharedShipment &&
+      (!existingShipment ||
+        STATUS_PRECEDENCE[sharedShipment.normalizedStatus] > STATUS_PRECEDENCE[existingShipment.normalizedStatus])
+        ? sharedShipment
+        : existingShipment;
+
     const statusToSet =
-      existingShipment &&
-      STATUS_PRECEDENCE[existingShipment.normalizedStatus] > STATUS_PRECEDENCE[HANDOVER_STATUS]
-        ? existingShipment.normalizedStatus // Keep the more advanced status from the webhook
+      sourceShipment &&
+      STATUS_PRECEDENCE[sourceShipment.normalizedStatus] > STATUS_PRECEDENCE[HANDOVER_STATUS]
+        ? sourceShipment.normalizedStatus
         : HANDOVER_STATUS;
 
     const shipment = existingShipment
@@ -169,13 +186,17 @@ export async function POST(req: NextRequest) {
             uniwareOrderCode: order.uniwareOrderCode,
             courierName: courier,
             normalizedStatus: statusToSet,
+            providerStatus: sourceShipment?.providerStatus ?? existingShipment.providerStatus,
             isUnmatched: false,
             matchConfidence: "HANDOVER_MATCH",
-            dispatchedAt: existingShipment.dispatchedAt ?? new Date(),
+            dispatchedAt: existingShipment.dispatchedAt ?? sourceShipment?.dispatchedAt ?? new Date(),
+            deliveredAt: existingShipment.deliveredAt ?? sourceShipment?.deliveredAt ?? undefined,
+            etdDate: existingShipment.etdDate ?? sourceShipment?.etdDate ?? undefined,
+            currentScanLocation: sourceShipment?.currentScanLocation ?? existingShipment.currentScanLocation ?? undefined,
             currentScanActivity:
               statusToSet === HANDOVER_STATUS
                 ? "Handed over to carrier at warehouse dispatch dock"
-                : existingShipment.currentScanActivity ?? "Handed over to carrier at warehouse dispatch dock",
+                : sourceShipment?.currentScanActivity ?? existingShipment.currentScanActivity ?? "Handed over to carrier at warehouse dispatch dock",
           },
         })
       : await prisma.shipment.create({
@@ -185,9 +206,16 @@ export async function POST(req: NextRequest) {
             orderId: order.id,
             uniwareOrderCode: order.uniwareOrderCode,
             courierName: courier,
-            normalizedStatus: HANDOVER_STATUS,
-            dispatchedAt: new Date(),
-            currentScanActivity: "Handed over to carrier at warehouse dispatch dock",
+            normalizedStatus: statusToSet,
+            providerStatus: sourceShipment?.providerStatus ?? undefined,
+            dispatchedAt: sourceShipment?.dispatchedAt ?? new Date(),
+            deliveredAt: sourceShipment?.deliveredAt ?? undefined,
+            etdDate: sourceShipment?.etdDate ?? undefined,
+            currentScanLocation: sourceShipment?.currentScanLocation ?? undefined,
+            currentScanActivity:
+              statusToSet === HANDOVER_STATUS
+                ? "Handed over to carrier at warehouse dispatch dock"
+                : sourceShipment?.currentScanActivity ?? "Handed over to carrier at warehouse dispatch dock",
           },
         });
 

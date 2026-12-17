@@ -171,28 +171,56 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
           where: { id: existingShipment.id },
         }).catch(() => {});
       }
-    } else if (existingShipment) {
-      updatedShipment = await prisma.shipment.update({
-        where: { id: existingShipment.id },
-        data: {
-          awbWaybill: trimmedAwb,
-          courierName: trimmedCourier,
-          currentScanActivity: `AWB updated to ${trimmedAwb} (${trimmedCourier})`,
-        },
-      });
     } else {
-      updatedShipment = await prisma.shipment.create({
-        data: {
-          orderId: order.id,
-          uniwareOrderCode: order.uniwareOrderCode,
-          provider: "SHIPROCKET",
-          courierName: trimmedCourier,
+      // Check if another order already has a shipment with this AWB so we can inherit its live status
+      const sharedShipment = await prisma.shipment.findFirst({
+        where: {
           awbWaybill: trimmedAwb,
-          normalizedStatus: order.internalStage === "DELIVERED" ? "DELIVERED" : "SHIPMENT_CREATED",
-          deliveredAt: order.internalStage === "DELIVERED" ? now : undefined,
-          currentScanActivity: `AWB recorded: ${trimmedAwb} (${trimmedCourier})`,
+          orderId: { not: null },
+          NOT: { orderId: order.id },
         },
+        orderBy: { updatedAt: "desc" },
       });
+
+      if (existingShipment) {
+        updatedShipment = await prisma.shipment.update({
+          where: { id: existingShipment.id },
+          data: {
+            awbWaybill: trimmedAwb,
+            courierName: trimmedCourier,
+            ...(sharedShipment
+              ? {
+                  normalizedStatus: sharedShipment.normalizedStatus,
+                  providerStatus: sharedShipment.providerStatus,
+                  currentScanLocation: sharedShipment.currentScanLocation,
+                  currentScanActivity: sharedShipment.currentScanActivity ?? `AWB updated to ${trimmedAwb} (${trimmedCourier})`,
+                  etdDate: sharedShipment.etdDate,
+                  dispatchedAt: sharedShipment.dispatchedAt,
+                  deliveredAt: sharedShipment.deliveredAt,
+                }
+              : {
+                  currentScanActivity: `AWB updated to ${trimmedAwb} (${trimmedCourier})`,
+                }),
+          },
+        });
+      } else {
+        updatedShipment = await prisma.shipment.create({
+          data: {
+            orderId: order.id,
+            uniwareOrderCode: order.uniwareOrderCode,
+            provider: sharedShipment?.provider ?? "SHIPROCKET",
+            courierName: trimmedCourier,
+            awbWaybill: trimmedAwb,
+            normalizedStatus: sharedShipment?.normalizedStatus ?? (order.internalStage === "DELIVERED" ? "DELIVERED" : "SHIPMENT_CREATED"),
+            providerStatus: sharedShipment?.providerStatus ?? undefined,
+            currentScanLocation: sharedShipment?.currentScanLocation ?? undefined,
+            etdDate: sharedShipment?.etdDate ?? undefined,
+            dispatchedAt: sharedShipment?.dispatchedAt ?? undefined,
+            deliveredAt: sharedShipment?.deliveredAt ?? (order.internalStage === "DELIVERED" ? now : undefined),
+            currentScanActivity: sharedShipment?.currentScanActivity ?? `AWB recorded: ${trimmedAwb} (${trimmedCourier})`,
+          },
+        });
+      }
     }
 
     // Add Shipment event
